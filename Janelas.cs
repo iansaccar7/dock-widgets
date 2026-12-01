@@ -15,6 +15,64 @@ abstract class Janela : Camada
         c.Icone("", x, 13);
     }
     protected override void OnFormClosed(FormClosedEventArgs e) { base.OnFormClosed(e); Doca.Atual?.Render(); }
+
+    protected void Rotulo(string s, float y) => c.Texto(s, new RectangleF(24, y, 300, 18), 13.5f, c.T.Texto2, P.Semi, Al.Ini);
+
+    protected bool BotaoTexto(RectangleF q, string s, bool destaque)
+    {
+        c.Ret(q, destaque ? c.T.Destaque : c.T.Hover, 8);
+        c.Texto(s, q, 12.5f, destaque ? Color.White : c.T.Texto);
+        return c.Clicou(q);
+    }
+}
+
+// ===================== Notas com colegas: pedidos recebidos, avisos e envio =====================
+class NotasJanela : Janela
+{
+    static NotasJanela inst; static string enviar, titulo = "";      // enviar: texto da nota escolhida no widget Notas
+    public static void Mostrar() => Mostrar(null);
+    public static void Mostrar(string nota)
+    {
+        if (nota != null) { enviar = nota; titulo = ""; }
+        if (inst == null || inst.IsDisposed) { inst = new NotasJanela(); inst.Show(); }
+        inst.Activate(); inst.Render();
+    }
+    public static void Atualizar() { try { var j = inst; if (j != null && !j.IsDisposed && j.IsHandleCreated) j.BeginInvoke(j.Render); } catch { } }
+    protected override SizeF Tamanho() =>
+        new(480, 120 + NotasColegas.Pedidos.Count * 46 + (enviar != null ? 140 + Math.Max(1, Pareamento.Pares.Count) * 34 : 30));
+
+    protected override void Desenhar(RectangleF r)
+    {
+        Moldura(r, "Notas de colegas");
+        float y = 66;
+        if (NotasColegas.Aviso != "") { c.Texto(NotasColegas.Aviso, new RectangleF(24, y, r.Width - 48, 20), 12.5f, c.T.Texto2, h: Al.Ini); y += 30; }
+        var pedidos = NotasColegas.Pedidos;
+        if (pedidos.Count == 0 && enviar == null) c.Texto("Nenhum pedido agora.", new RectangleF(24, y, 300, 20), 13, c.T.Texto2, h: Al.Ini);
+        foreach (var p in pedidos)
+        {
+            var quem = NotasColegas.Nome(p.De);
+            c.Texto(p.Titulo == "" ? $"{quem} quer te enviar uma nota" : $"{quem} quer te enviar: {p.Titulo}", new RectangleF(24, y, r.Width - 240, 34), 13, h: Al.Ini);
+            if (BotaoTexto(new RectangleF(r.Width - 208, y + 2, 88, 30), "Recusar", false)) NotasColegas.Responder(p, false);
+            if (BotaoTexto(new RectangleF(r.Width - 112, y + 2, 88, 30), "Aceitar", true)) NotasColegas.Responder(p, true);
+            y += 46;
+        }
+        if (enviar == null) return;
+        Rotulo("Enviar nota", y + 6); y += 32;
+        c.Texto(enviar.ReplaceLineEndings(" "), new RectangleF(24, y, r.Width - 48, 20), 12.5f, c.T.Texto2, h: Al.Ini); y += 28;
+        titulo = c.Entrada(new RectangleF(24, y, r.Width - 48, 34), "titulo", "Título (opcional)", out _, titulo); y += 46;
+        if (Pareamento.Pares.Count == 0) c.Texto("Pareie com alguém nas Configurações para enviar.", new RectangleF(24, y, r.Width - 48, 20), 12.5f, c.T.Texto2, h: Al.Ini);
+        foreach (var par in Pareamento.Pares)
+        {
+            bool naRede = Colegas.Online.Any(k => k.Id == par.Id);
+            c.Texto(NotasColegas.Nome(par.Id), new RectangleF(24, y, r.Width - 250, 28), 13, h: Al.Ini);
+            c.Texto(naRede ? "Na rede" : "Fora da rede", new RectangleF(r.Width - 234, y, 110, 28), 12, c.T.Texto2, h: Al.Fim);
+            if (naRede && BotaoTexto(new RectangleF(r.Width - 112, y, 88, 28), "Enviar", true))
+            { NotasColegas.Enviar(enviar, titulo, par); enviar = null; titulo = ""; Foco = null; }
+            y += 34;
+        }
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e) { enviar = null; base.OnFormClosed(e); }
 }
 
 // ===================== Seletor de widgets (botão direito › Widgets…) =====================
@@ -90,8 +148,11 @@ class Ajustes : Janela
 {
     static Ajustes inst;
     public static void Mostrar() { if (inst == null || inst.IsDisposed) { inst = new Ajustes(); inst.Show(); } inst.Activate(); }
+    // Chamado pela rede (fora da thread da janela) quando a lista de colegas muda.
+    public static void Atualizar() { try { var j = inst; if (j != null && !j.IsDisposed && j.IsHandleCreated) j.BeginInvoke(j.Render); } catch { } }
+    public static volatile string NomeColegas = Cfg.Ler("colegas.nome", Colegas.Limpo(Environment.UserName));
     const string RUN = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    protected override SizeF Tamanho() => new(560, 520);
+    protected override SizeF Tamanho() => new(560, 690);
 
     protected override void Desenhar(RectangleF r)
     {
@@ -123,11 +184,49 @@ class Ajustes : Janela
             if (auto) k.DeleteValue("Dock", false); else k.SetValue("Dock", $"\"{Application.ExecutablePath}\"");
         }
         y += 50;
+        Rotulo("Notas com colegas", y); y += 28;
+        c.Texto("Seu nome", new RectangleF(24, y, 120, 36), 13, h: Al.Ini);
+        var nome = c.Entrada(new RectangleF(150, y, r.Width - 174, 36), "nome", "Seu nome", out bool ok, NomeColegas);
+        if (ok && Colegas.Limpo(nome) != "") { NomeColegas = Colegas.Limpo(nome); Cfg.Por("colegas.nome", NomeColegas); }
+        y += 48;
+        var etapa = Pareamento.Atual; var outro = Pareamento.OutroNome;
+        if (etapa != Pareamento.Etapa.Nenhuma)
+        {
+            var q = new RectangleF(24, y, r.Width - 48, 112); c.Ret(q, c.T.Card, 12);
+            c.Texto(etapa == Pareamento.Etapa.Conectando ? $"Conectando com {outro}…" : $"Parear com {outro}", new RectangleF(q.X + 16, q.Y + 10, q.Width - 32, 22), 13.5f, null, P.Semi, Al.Ini);
+            if (etapa != Pareamento.Etapa.Conectando)
+            {
+                c.Texto(Pareamento.Codigo, new RectangleF(q.X + 16, q.Y + 36, 220, 40), 28, null, P.Semi, Al.Ini);
+                c.Texto(etapa == Pareamento.Etapa.Esperando ? $"Esperando {outro} confirmar…"
+                    : Pareamento.OutroConfirmou ? $"{outro} já confirmou. Confira o código e confirme." : $"Confira se o mesmo código aparece na tela de {outro}.",
+                    new RectangleF(q.X + 16, q.Y + 82, q.Width - 32, 20), 12, c.T.Texto2, h: Al.Ini);
+            }
+            if (BotaoTexto(new RectangleF(q.Right - 104, q.Y + 42, 88, 30), "Cancelar", false)) Pareamento.Cancelar();
+            if (etapa == Pareamento.Etapa.Codigo && BotaoTexto(new RectangleF(q.Right - 200, q.Y + 42, 88, 30), "Confirmar", true)) Pareamento.Confirmar();
+        }
+        else
+        {
+            if (Pareamento.Resultado != "") { c.Texto(Pareamento.Resultado, new RectangleF(24, y, r.Width - 48, 18), 12.5f, c.T.Texto2, h: Al.Ini); y += 26; }
+            var online = Colegas.Online; var pares = Pareamento.Pares;
+            var soltos = online.Where(k => !pares.Any(p => p.Id == k.Id)).ToList();
+            if (online.Count == 0 && pares.Count == 0) c.Texto("Ninguém na rede agora.", new RectangleF(24, y, 300, 18), 12.5f, c.T.Texto2, h: Al.Ini);
+            int total = pares.Count + soltos.Count, cabem = Math.Max(1, (int)((r.Bottom - 66 - y) / 30)), mostrar = total > cabem ? cabem - 1 : total, n = 0;
+            void Linha(string nome, string info, string botao, Action acao)
+            {
+                if (n++ >= mostrar) return;
+                c.Texto(nome, new RectangleF(24, y, r.Width - 290, 26), 13, h: Al.Ini);
+                c.Texto(info, new RectangleF(r.Width - 262, y, 140, 26), 12, c.T.Texto2, h: Al.Fim);
+                if (BotaoTexto(new RectangleF(r.Width - 112, y, 88, 26), botao, false)) acao();
+                y += 30;
+            }
+            foreach (var p in pares) { var k = online.FirstOrDefault(o => o.Id == p.Id); Linha(k?.Nome ?? p.Nome, k != null ? "Na rede" : "Fora da rede", "Remover", () => Pareamento.Remover(p.Id)); }
+            foreach (var k in soltos) Linha(k.Nome, k.Ip, "Parear", () => Pareamento.Parear(k));
+            if (mostrar < total) c.Texto($"e mais {total - mostrar}", new RectangleF(24, y, 300, 18), 12, c.T.Texto2, h: Al.Ini);
+        }
         c.Texto("Arraste um widget no dock para mudar a ordem.", new RectangleF(24, r.Bottom - 58, r.Width - 48, 18), 12, c.T.Texto2, h: Al.Ini);
         c.Texto("Arraste um espaço vazio do dock para cima para levá-lo ao topo.", new RectangleF(24, r.Bottom - 38, r.Width - 48, 18), 12, c.T.Texto2, h: Al.Ini);
     }
 
-    void Rotulo(string s, float y) => c.Texto(s, new RectangleF(24, y, 300, 18), 13.5f, c.T.Texto2, P.Semi, Al.Ini);
 
     void Segmentado(string rotulo, string[] ops, int sel, Action<int> mudar, ref float y)
     {

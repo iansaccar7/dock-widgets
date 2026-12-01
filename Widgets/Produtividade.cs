@@ -326,6 +326,7 @@ class Notas : Widget
     void Salvar() => Por("lista", L);
     static string Quando(DateTime d) => d.Date == DateTime.Today ? "hoje, " + d.ToString("HH:mm") : d.Date == DateTime.Today.AddDays(-1) ? "ontem, " + d.ToString("HH:mm") : d.ToString("dd 'de' MMM", ProdUtil.BR);
     void Editar(Ctx c, ProdNota n) { edit = n; if (c.J != null) { c.J.Foco = "nota"; c.J.Buffer = n?.T ?? ""; } }
+    public void Receber(string t) { L.Insert(0, new ProdNota { T = t, D = DateTime.Now }); Salvar(); }   // nota aceita de um colega
 
     // Título até o primeiro ". " ou ": " e o resto como prévia; sem resto, a data.
     static (string, string) Partes(ProdNota n) { var m = Regex.Match(n.T, @"[.:!?]\s+"); return m.Success && m.Index > 0 && m.Index + m.Length < n.T.Length ? (n.T[..m.Index], n.T[(m.Index + m.Length)..]) : (n.T, Quando(n.D)); }
@@ -348,6 +349,12 @@ class Notas : Widget
         c.Texto(edit != null ? "Editar nota" : "Nova nota", new RectangleF(r.X, r.Y, 200, 24), 16, null, P.Semi, Al.Ini);
         var nv = new RectangleF(r.Right - 26, r.Y, 26, 26);
         if (edit != null) { if (c.Botao(nv, "Nova nota")) Editar(c, null); c.Icone("\uE710", nv, 13); }
+        if (NotasColegas.Pedidos.Count is var np and > 0)                                  // pedidos de colegas esperando resposta
+        {
+            var pq = new RectangleF(r.Right - 132, r.Y, 98, 26); c.Ret(pq, c.T.Destaque, 13);
+            c.Texto(np == 1 ? "1 pedido" : $"{np} pedidos", pq, 12, Color.White, P.Semi);
+            if (c.Clicou(pq)) NotasJanela.Mostrar();
+        }
         var t = c.Entrada(new RectangleF(r.X, r.Y + 32, r.Width, 36), "nota", "Escreva e tecle Enter", out bool ok, edit?.T ?? "");
         if (ok)                                                                          // salvar (vazia apaga)
         {
@@ -360,10 +367,15 @@ class Notas : Widget
         ProdUtil.Lista(c, new RectangleF(r.X, r.Y + 78, r.Width, r.Height - 78), ref rol, lista.Count, 66, (i, q) =>
         {
             var n = lista[i]; var cx = new RectangleF(q.X, q.Y + 2, q.Width, q.Height - 6); var lixo = new RectangleF(q.Right - 30, q.Y + 8, 24, 24);
+            var env = new RectangleF(q.Right - 58, q.Y + 8, 24, 24);
             c.Ret(cx, n == edit ? Color.FromArgb(50, c.T.Destaque) : Color.FromArgb(c.Sobre(cx) ? 30 : 16, c.T.Texto), 10);
-            if (c.Sobre(q)) { if (c.Botao(lixo, "Apagar nota")) apagar = n; c.Icone("\uE74D", lixo, 12, c.T.Texto2); }
+            if (c.Sobre(q))
+            {
+                if (c.Botao(lixo, "Apagar nota")) apagar = n; c.Icone("\uE74D", lixo, 12, c.T.Texto2);
+                if (c.Botao(env, "Enviar para um colega")) NotasJanela.Mostrar(n.T); c.Icone("\uE724", env, 12, c.T.Texto2);
+            }
             if (c.Clicou(cx)) Editar(c, n);
-            ProdUtil.TextoLongo(c, n.T, new RectangleF(cx.X + 10, cx.Y + 6, cx.Width - 44, 34), 12.5f, c.T.Texto);
+            ProdUtil.TextoLongo(c, n.T, new RectangleF(cx.X + 10, cx.Y + 6, cx.Width - 72, 34), 12.5f, c.T.Texto);
             c.Texto(Quando(n.D), new RectangleF(cx.X + 10, cx.Bottom - 18, 150, 14), 10.5f, c.T.Texto2, h: Al.Ini);
         });
         if (apagar != null) { L.Remove(apagar); if (edit == apagar) Editar(c, null); Salvar(); }
