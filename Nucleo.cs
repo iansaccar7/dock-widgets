@@ -300,7 +300,7 @@ abstract class Camada : Form
     {
         if (Foco == null) return;
         if (e.KeyChar == '\b') { if (Buffer.Length > 0) Buffer = Buffer[..^1]; }
-        else if (e.KeyChar == '\r') Enter = true;
+        else if (e.KeyChar == '\r') { if (ModifierKeys.HasFlag(Keys.Shift)) Buffer += "\n"; else Enter = true; }   // Shift+Enter pula linha
         else if (!char.IsControl(e.KeyChar)) Buffer += e.KeyChar;
         Render(); Pedir();
     }

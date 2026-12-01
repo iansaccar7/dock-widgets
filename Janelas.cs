@@ -15,6 +15,64 @@ abstract class Janela : Camada
         c.Icone("", x, 13);
     }
     protected override void OnFormClosed(FormClosedEventArgs e) { base.OnFormClosed(e); Doca.Atual?.Render(); }
+
+    protected void Rotulo(string s, float y) => c.Texto(s, new RectangleF(24, y, 300, 18), 13.5f, c.T.Texto2, P.Semi, Al.Ini);
+
+    protected bool BotaoTexto(RectangleF q, string s, bool destaque)
+    {
+        c.Ret(q, destaque ? c.T.Destaque : c.T.Hover, 8);
+        c.Texto(s, q, 12.5f, destaque ? Color.White : c.T.Texto);
+        return c.Clicou(q);
+    }
+}
+
+// ===================== Notas com colegas: pedidos recebidos, avisos e envio =====================
+class NotasJanela : Janela
+{
+    static NotasJanela inst; static string enviar, titulo = "";      // enviar: texto da nota escolhida no widget Notas
+    public static void Mostrar() => Mostrar(null);
+    public static void Mostrar(string nota)
+    {
+        if (nota != null) { enviar = nota; titulo = ""; }
+        if (inst == null || inst.IsDisposed) { inst = new NotasJanela(); inst.Show(); }
+        inst.Activate(); inst.Render();
+    }
+    public static void Atualizar() { try { var j = inst; if (j != null && !j.IsDisposed && j.IsHandleCreated) j.BeginInvoke(j.Render); } catch { } }
+    protected override SizeF Tamanho() =>
+        new(480, 120 + NotasColegas.Pedidos.Count * 46 + (enviar != null ? 140 + Math.Max(1, Pareamento.Pares.Count) * 34 : 30));
+
+    protected override void Desenhar(RectangleF r)
+    {
+        Moldura(r, "Notas de colegas");
+        float y = 66;
+        if (NotasColegas.Aviso != "") { c.Texto(NotasColegas.Aviso, new RectangleF(24, y, r.Width - 48, 20), 12.5f, c.T.Texto2, h: Al.Ini); y += 30; }
+        var pedidos = NotasColegas.Pedidos;
+        if (pedidos.Count == 0 && enviar == null) c.Texto("Nenhum pedido agora.", new RectangleF(24, y, 300, 20), 13, c.T.Texto2, h: Al.Ini);
+        foreach (var p in pedidos)
+        {
+            var quem = NotasColegas.Nome(p.De);
+            c.Texto(p.Titulo == "" ? $"{quem} quer te enviar uma nota" : $"{quem} quer te enviar: {p.Titulo}", new RectangleF(24, y, r.Width - 240, 34), 13, h: Al.Ini);
+            if (BotaoTexto(new RectangleF(r.Width - 208, y + 2, 88, 30), "Recusar", false)) NotasColegas.Responder(p, false);
+            if (BotaoTexto(new RectangleF(r.Width - 112, y + 2, 88, 30), "Aceitar", true)) NotasColegas.Responder(p, true);
+            y += 46;
+        }
+        if (enviar == null) return;
+        Rotulo("Enviar nota", y + 6); y += 32;
+        c.Texto(enviar.ReplaceLineEndings(" "), new RectangleF(24, y, r.Width - 48, 20), 12.5f, c.T.Texto2, h: Al.Ini); y += 28;
+        titulo = c.Entrada(new RectangleF(24, y, r.Width - 48, 34), "titulo", "Título (opcional)", out _, titulo); y += 46;
+        if (Pareamento.Pares.Count == 0) c.Texto("Pareie com alguém nas Configurações para enviar.", new RectangleF(24, y, r.Width - 48, 20), 12.5f, c.T.Texto2, h: Al.Ini);
+        foreach (var par in Pareamento.Pares)
+        {
+            bool naRede = Colegas.Online.Any(k => k.Id == par.Id);
+            c.Texto(NotasColegas.Nome(par.Id), new RectangleF(24, y, r.Width - 250, 28), 13, h: Al.Ini);
+            c.Texto(naRede ? "Na rede" : "Fora da rede", new RectangleF(r.Width - 234, y, 110, 28), 12, c.T.Texto2, h: Al.Fim);
+            if (naRede && BotaoTexto(new RectangleF(r.Width - 112, y, 88, 28), "Enviar", true))
+            { NotasColegas.Enviar(enviar, titulo, par); enviar = null; titulo = ""; Foco = null; }
+            y += 34;
+        }
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e) { enviar = null; base.OnFormClosed(e); }
 }
 
 // ===================== Seletor de widgets (botão direito › Widgets…) =====================
@@ -168,14 +226,6 @@ class Ajustes : Janela
         c.Texto("Arraste um espaço vazio do dock para cima para levá-lo ao topo.", new RectangleF(24, r.Bottom - 38, r.Width - 48, 18), 12, c.T.Texto2, h: Al.Ini);
     }
 
-    void Rotulo(string s, float y) => c.Texto(s, new RectangleF(24, y, 300, 18), 13.5f, c.T.Texto2, P.Semi, Al.Ini);
-
-    bool BotaoTexto(RectangleF q, string s, bool destaque)
-    {
-        c.Ret(q, destaque ? c.T.Destaque : c.T.Hover, 8);
-        c.Texto(s, q, 12.5f, destaque ? Color.White : c.T.Texto);
-        return c.Clicou(q);
-    }
 
     void Segmentado(string rotulo, string[] ops, int sel, Action<int> mudar, ref float y)
     {

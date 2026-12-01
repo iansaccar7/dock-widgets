@@ -37,9 +37,30 @@ static class Pareamento
             try { l.Start(); break; } catch { l.Stop(); await Task.Delay(5000); }   // porta ocupada: tenta de novo
         }
         while (true)
-            try { var c = await l.AcceptTcpClientAsync(); _ = Task.Run(() => Sessao(c, null)); }
+            try { var c = await l.AcceptTcpClientAsync(); _ = Task.Run(() => Chegou(c)); }
             catch { await Task.Delay(500); }
     }
+
+    // Alguém abriu uma conexão: a primeira linha diz se é pareamento (este PC é o B) ou nota.
+    static async Task Chegou(TcpClient c)
+    {
+        using (c)
+        {
+            var r = new StreamReader(c.GetStream(), Encoding.UTF8); var w = Escritor(c);
+            string linha, t;
+            try
+            {
+                using var espera = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                linha = await LerLinha(r, MaxLinha, espera.Token);
+                t = JsonDocument.Parse(linha).RootElement.GetProperty("t").GetString();
+            }
+            catch { return; }
+            if (t == "parear1") await Sessao(c, null, r, w, linha);
+            else try { await NotasColegas.Chegou(r, w, linha); } catch { }
+        }
+    }
+
+    public static StreamWriter Escritor(TcpClient c) => new(c.GetStream(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
 
     // Quem toca em Parear é o A.
     public static void Parear(Colegas.Colega k)
@@ -74,13 +95,13 @@ static class Pareamento
 
     public static void Remover(string id) { lock (trava) { Pares = [.. Pares.Where(p => p.Id != id)]; GravarPares(); } Mudou?.Invoke(); }
 
-    // A: esperado = id de quem foi chamado. B (esperado nulo): alguém pediu para parear com este PC.
-    static async Task Sessao(TcpClient c, string esperado)
+    // A: esperado = id de quem foi chamado. B (esperado nulo): alguém pediu para parear com este PC, e a primeira linha já foi lida.
+    static async Task Sessao(TcpClient c, string esperado, StreamReader r = null, StreamWriter w = null, string primeira = null)
     {
         using (c)
         {
-            var s = c.GetStream();
-            var w = new StreamWriter(s, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+            r ??= new StreamReader(c.GetStream(), Encoding.UTF8);
+            w ??= Escritor(c);
             CancellationToken fimPrazo;
             lock (trava)
             {
@@ -90,10 +111,9 @@ static class Pareamento
                 con = c; escrita = w; fimPrazo = prazo.Token;
                 if (esperado != null) Mandar(new { v = 1, t = "parear1", id = meuId, nome = meuNome(), h = B64(CriptoNotas.Compromisso(CriptoNotas.Publica(minha), meuN)) });
             }
-            var r = new StreamReader(s, Encoding.UTF8);
             try
             {
-                for (string linha; (linha = await LerLinha(r, fimPrazo)) != null;)
+                for (var linha = primeira ?? await LerLinha(r, MaxLinha, fimPrazo); linha != null; linha = await LerLinha(r, MaxLinha, fimPrazo))
                 {
                     Tratar(c, linha);
                     if (con != c) return;
@@ -105,13 +125,13 @@ static class Pareamento
         }
     }
 
-    static async Task<string> LerLinha(StreamReader r, CancellationToken ct)
+    public static async Task<string> LerLinha(StreamReader r, int limite, CancellationToken ct)
     {
         var sb = new StringBuilder(); var ch = new char[1];
         while (await r.ReadAsync(ch.AsMemory(), ct) == 1)
         {
             if (ch[0] == '\n') return sb.ToString();
-            if (sb.Length >= MaxLinha) throw new InvalidDataException();
+            if (sb.Length >= limite) throw new InvalidDataException();
             sb.Append(ch[0]);
         }
         return null;

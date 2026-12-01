@@ -14,6 +14,10 @@ static class Program
         Pareamento.Mudou = Ajustes.Atualizar;
         Pareamento.Pedido = () => Doca.Atual?.BeginInvoke(Ajustes.Mostrar);   // pedido de pareamento abre as Configurações
         Pareamento.Iniciar(id, () => Ajustes.NomeColegas);
+        NotasColegas.Iniciar(id);
+        NotasColegas.Mudou = NotasJanela.Atualizar;
+        NotasColegas.MostrarJanela = () => Doca.Atual?.BeginInvoke(NotasJanela.Mostrar);   // pedido ou aviso abre a janela das notas
+        NotasColegas.Receber = t => Doca.Atual?.BeginInvoke(() => { (Widget.Achar("notas") as Notas)?.Receber(t); Doca.Atual.Render(); });
         var dock = new Doca();
         Application.ThreadException += (_, _) => { };                          // um erro pontual não derruba o dock
         AppDomain.CurrentDomain.UnhandledException += (_, _) => dock.RestaurarBarra();
