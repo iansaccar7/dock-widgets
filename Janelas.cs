@@ -89,8 +89,11 @@ class Ajustes : Janela
 {
     static Ajustes inst;
     public static void Mostrar() { if (inst == null || inst.IsDisposed) { inst = new Ajustes(); inst.Show(); } inst.Activate(); }
+    // Chamado pela rede (fora da thread da janela) quando a lista de colegas muda.
+    public static void Atualizar() { try { var j = inst; if (j != null && !j.IsDisposed && j.IsHandleCreated) j.BeginInvoke(j.Render); } catch { } }
+    public static volatile string NomeColegas = Cfg.Ler("colegas.nome", Colegas.Limpo(Environment.UserName));
     const string RUN = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    protected override SizeF Tamanho() => new(560, 520);
+    protected override SizeF Tamanho() => new(560, 690);
 
     protected override void Desenhar(RectangleF r)
     {
@@ -122,6 +125,21 @@ class Ajustes : Janela
             if (auto) k.DeleteValue("Dock", false); else k.SetValue("Dock", $"\"{Application.ExecutablePath}\"");
         }
         y += 50;
+        Rotulo("Notas com colegas", y); y += 28;
+        c.Texto("Seu nome", new RectangleF(24, y, 120, 36), 13, h: Al.Ini);
+        var nome = c.Entrada(new RectangleF(150, y, r.Width - 174, 36), "nome", "Seu nome", out bool ok, NomeColegas);
+        if (ok && Colegas.Limpo(nome) != "") { NomeColegas = Colegas.Limpo(nome); Cfg.Por("colegas.nome", NomeColegas); }
+        y += 48;
+        var lista = Colegas.Online;
+        c.Texto(lista.Count == 0 ? "Ninguém na rede agora." : "Na rede agora", new RectangleF(24, y, 300, 18), 12.5f, c.T.Texto2, h: Al.Ini);
+        y += 24;
+        foreach (var k in lista.Take(5))
+        {
+            c.Texto(k.Nome, new RectangleF(24, y, r.Width - 200, 20), 13, h: Al.Ini);
+            c.Texto(k.Ip, new RectangleF(r.Width - 176, y, 152, 20), 12, c.T.Texto2, h: Al.Fim);
+            y += 22;
+        }
+        if (lista.Count > 5) c.Texto($"e mais {lista.Count - 5}", new RectangleF(24, y, 300, 18), 12, c.T.Texto2, h: Al.Ini);
         c.Texto("Arraste um widget no dock para mudar a ordem.", new RectangleF(24, r.Bottom - 58, r.Width - 48, 18), 12, c.T.Texto2, h: Al.Ini);
         c.Texto("Arraste um espaço vazio do dock para cima para levá-lo ao topo.", new RectangleF(24, r.Bottom - 38, r.Width - 48, 18), 12, c.T.Texto2, h: Al.Ini);
     }

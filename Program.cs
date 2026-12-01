@@ -7,6 +7,10 @@ static class Program
         using var mutex = new Mutex(true, "Dock_Unico", out bool primeiro);
         if (!primeiro) return;
         ApplicationConfiguration.Initialize();
+        var id = Cfg.Ler("colegas.id", "");
+        if (id == "") Cfg.Por("colegas.id", id = Guid.NewGuid().ToString("N")[..12]);
+        Colegas.Mudou = Ajustes.Atualizar;
+        Colegas.Iniciar(id, () => Ajustes.NomeColegas);
         var dock = new Doca();
         Application.ThreadException += (_, _) => { };                          // um erro pontual não derruba o dock
         AppDomain.CurrentDomain.UnhandledException += (_, _) => dock.RestaurarBarra();
