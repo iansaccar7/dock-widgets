@@ -130,21 +130,52 @@ class Ajustes : Janela
         var nome = c.Entrada(new RectangleF(150, y, r.Width - 174, 36), "nome", "Seu nome", out bool ok, NomeColegas);
         if (ok && Colegas.Limpo(nome) != "") { NomeColegas = Colegas.Limpo(nome); Cfg.Por("colegas.nome", NomeColegas); }
         y += 48;
-        var lista = Colegas.Online;
-        c.Texto(lista.Count == 0 ? "Ninguém na rede agora." : "Na rede agora", new RectangleF(24, y, 300, 18), 12.5f, c.T.Texto2, h: Al.Ini);
-        y += 24;
-        foreach (var k in lista.Take(5))
+        var etapa = Pareamento.Atual; var outro = Pareamento.OutroNome;
+        if (etapa != Pareamento.Etapa.Nenhuma)
         {
-            c.Texto(k.Nome, new RectangleF(24, y, r.Width - 200, 20), 13, h: Al.Ini);
-            c.Texto(k.Ip, new RectangleF(r.Width - 176, y, 152, 20), 12, c.T.Texto2, h: Al.Fim);
-            y += 22;
+            var q = new RectangleF(24, y, r.Width - 48, 112); c.Ret(q, c.T.Card, 12);
+            c.Texto(etapa == Pareamento.Etapa.Conectando ? $"Conectando com {outro}…" : $"Parear com {outro}", new RectangleF(q.X + 16, q.Y + 10, q.Width - 32, 22), 13.5f, null, P.Semi, Al.Ini);
+            if (etapa != Pareamento.Etapa.Conectando)
+            {
+                c.Texto(Pareamento.Codigo, new RectangleF(q.X + 16, q.Y + 36, 220, 40), 28, null, P.Semi, Al.Ini);
+                c.Texto(etapa == Pareamento.Etapa.Esperando ? $"Esperando {outro} confirmar…"
+                    : Pareamento.OutroConfirmou ? $"{outro} já confirmou. Confira o código e confirme." : $"Confira se o mesmo código aparece na tela de {outro}.",
+                    new RectangleF(q.X + 16, q.Y + 82, q.Width - 32, 20), 12, c.T.Texto2, h: Al.Ini);
+            }
+            if (BotaoTexto(new RectangleF(q.Right - 104, q.Y + 42, 88, 30), "Cancelar", false)) Pareamento.Cancelar();
+            if (etapa == Pareamento.Etapa.Codigo && BotaoTexto(new RectangleF(q.Right - 200, q.Y + 42, 88, 30), "Confirmar", true)) Pareamento.Confirmar();
         }
-        if (lista.Count > 5) c.Texto($"e mais {lista.Count - 5}", new RectangleF(24, y, 300, 18), 12, c.T.Texto2, h: Al.Ini);
+        else
+        {
+            if (Pareamento.Resultado != "") { c.Texto(Pareamento.Resultado, new RectangleF(24, y, r.Width - 48, 18), 12.5f, c.T.Texto2, h: Al.Ini); y += 26; }
+            var online = Colegas.Online; var pares = Pareamento.Pares;
+            var soltos = online.Where(k => !pares.Any(p => p.Id == k.Id)).ToList();
+            if (online.Count == 0 && pares.Count == 0) c.Texto("Ninguém na rede agora.", new RectangleF(24, y, 300, 18), 12.5f, c.T.Texto2, h: Al.Ini);
+            int total = pares.Count + soltos.Count, cabem = Math.Max(1, (int)((r.Bottom - 66 - y) / 30)), mostrar = total > cabem ? cabem - 1 : total, n = 0;
+            void Linha(string nome, string info, string botao, Action acao)
+            {
+                if (n++ >= mostrar) return;
+                c.Texto(nome, new RectangleF(24, y, r.Width - 290, 26), 13, h: Al.Ini);
+                c.Texto(info, new RectangleF(r.Width - 262, y, 140, 26), 12, c.T.Texto2, h: Al.Fim);
+                if (BotaoTexto(new RectangleF(r.Width - 112, y, 88, 26), botao, false)) acao();
+                y += 30;
+            }
+            foreach (var p in pares) { var k = online.FirstOrDefault(o => o.Id == p.Id); Linha(k?.Nome ?? p.Nome, k != null ? "Na rede" : "Fora da rede", "Remover", () => Pareamento.Remover(p.Id)); }
+            foreach (var k in soltos) Linha(k.Nome, k.Ip, "Parear", () => Pareamento.Parear(k));
+            if (mostrar < total) c.Texto($"e mais {total - mostrar}", new RectangleF(24, y, 300, 18), 12, c.T.Texto2, h: Al.Ini);
+        }
         c.Texto("Arraste um widget no dock para mudar a ordem.", new RectangleF(24, r.Bottom - 58, r.Width - 48, 18), 12, c.T.Texto2, h: Al.Ini);
         c.Texto("Arraste um espaço vazio do dock para cima para levá-lo ao topo.", new RectangleF(24, r.Bottom - 38, r.Width - 48, 18), 12, c.T.Texto2, h: Al.Ini);
     }
 
     void Rotulo(string s, float y) => c.Texto(s, new RectangleF(24, y, 300, 18), 13.5f, c.T.Texto2, P.Semi, Al.Ini);
+
+    bool BotaoTexto(RectangleF q, string s, bool destaque)
+    {
+        c.Ret(q, destaque ? c.T.Destaque : c.T.Hover, 8);
+        c.Texto(s, q, 12.5f, destaque ? Color.White : c.T.Texto);
+        return c.Clicou(q);
+    }
 
     void Segmentado(string rotulo, string[] ops, int sel, Action<int> mudar, ref float y)
     {

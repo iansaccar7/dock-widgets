@@ -11,6 +11,9 @@ static class Program
         if (id == "") Cfg.Por("colegas.id", id = Guid.NewGuid().ToString("N")[..12]);
         Colegas.Mudou = Ajustes.Atualizar;
         Colegas.Iniciar(id, () => Ajustes.NomeColegas);
+        Pareamento.Mudou = Ajustes.Atualizar;
+        Pareamento.Pedido = () => Doca.Atual?.BeginInvoke(Ajustes.Mostrar);   // pedido de pareamento abre as Configurações
+        Pareamento.Iniciar(id, () => Ajustes.NomeColegas);
         var dock = new Doca();
         Application.ThreadException += (_, _) => { };                          // um erro pontual não derruba o dock
         AppDomain.CurrentDomain.UnhandledException += (_, _) => dock.RestaurarBarra();
