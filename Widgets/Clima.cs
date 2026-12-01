@@ -86,26 +86,78 @@ static class ClimaDados
         71 => "Neve fraca", 73 => "Neve", 75 => "Neve forte", 77 => "Grãos de neve", 80 => "Pancadas leves", 81 => "Pancadas de chuva", 82 => "Pancadas fortes",
         85 or 86 => "Pancadas de neve", 95 => "Trovoada", 96 or 99 => "Trovoada com granizo", _ => "—",
     };
-    // Ícone por código WMO (Segoe Fluent Icons não tem chuva/neve próprios: nuvem com gotas, asterisco, raio).
-    public static void Icone(Ctx c, int cod, bool dia, RectangleF r, float tam)
+
+    // Ícone colorido por código WMO, desenhado com formas (a Segoe Fluent Icons é monocromática). s = lado do ícone.
+    public static void Icone(Ctx c, int cod, bool dia, RectangleF r, float s)
     {
-        var (g, cor) = cod switch
+        float x = r.X + r.Width / 2, y = r.Y + r.Height / 2;
+        if (cod <= 1) { Astro(c, x, y, s, dia); return; }
+        if (cod == 2) { Astro(c, x + s * 0.17f, y - s * 0.15f, s * 0.7f, dia); Nuvem(c, x - s * 0.06f, y + s * 0.1f, s * 0.78f, false); return; }
+        bool chuva = cod is (>= 51 and <= 67) or (>= 80 and <= 82), neve = cod is (>= 71 and <= 77) or 85 or 86, raio = cod >= 95;
+        float ny = cod == 3 ? y : y - s * 0.13f, b = ny + s * 0.34f;          // nuvem e o que cai embaixo dela
+        Nuvem(c, x, ny, s * 0.9f, chuva || raio);
+        for (int i = -1; i <= 1; i++)
         {
-            <= 1 => dia ? ("", Ctx.Laranja) : ("", c.T.Texto),
-            2 or 3 => ("", c.T.Texto2),
-            45 or 48 => ("", c.T.Texto2),
-            >= 95 => ("", Ctx.Laranja),
-            (>= 71 and <= 77) or 85 or 86 => ("", Ctx.Ciano),
-            _ => ("", Ctx.Azul),
-        };
-        c.Icone(g, r, tam, cor);
+            float dx = x + i * s * 0.24f;
+            if (chuva) c.Linha(new(dx + s * 0.04f, b), new(dx - s * 0.03f, b + s * 0.13f), Color.FromArgb(64, 156, 255), s * 0.08f);
+            if (neve) c.Circulo(new RectangleF(dx - s * 0.05f, b + s * 0.02f, s * 0.1f, s * 0.1f), Color.FromArgb(150, 210, 255));
+            if (cod is 45 or 48 && i < 1) c.Linha(new(x - s * (0.34f - i * 0.1f), b + s * (0.15f + i * 0.11f)), new(x + s * (0.3f + i * 0.1f), b + s * (0.15f + i * 0.11f)), Color.FromArgb(160, 168, 182), s * 0.07f);
+        }
+        if (raio)
+        {
+            PointF Q(float a, float d) => new(x + a * s, b - s * 0.06f + d * s);
+            using var br = new SolidBrush(Ctx.Amarelo);
+            c.G.FillPolygon(br, new[] { Q(0.02f, 0), Q(-0.1f, 0.15f), Q(-0.01f, 0.15f), Q(-0.06f, 0.28f), Q(0.1f, 0.1f), Q(0.01f, 0.1f), Q(0.08f, 0) });
+        }
     }
-    // Ícone + temperatura atual (usado também pelos relógios).
-    public static void Mini(Ctx c, RectangleF r, float tam = 15)
+    // Sol amarelo com raios, ou lua crescente.
+    static void Astro(Ctx c, float x, float y, float s, bool dia)
     {
-        if (D == null) { c.Texto("—", r, tam, c.T.Texto2); return; }
-        Icone(c, D.Cod, D.Dia, r with { Width = tam + 9 }, tam + 3);
-        c.Texto(Graus(D.Temp), new RectangleF(r.X + tam + 11, r.Y, r.Width - tam - 11, r.Height), tam, null, P.Semi, Al.Ini);
+        if (dia)
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                float co = MathF.Cos(i * MathF.PI / 4) * s, si = MathF.Sin(i * MathF.PI / 4) * s;
+                c.Linha(new(x + co * 0.34f, y + si * 0.34f), new(x + co * 0.46f, y + si * 0.46f), Color.FromArgb(255, 200, 20), s * 0.075f);
+            }
+            var n = new RectangleF(x - s * 0.25f, y - s * 0.25f, s * 0.5f, s * 0.5f);
+            using var b = new LinearGradientBrush(n, Color.FromArgb(255, 224, 70), Color.FromArgb(255, 168, 0), 90f); c.G.FillEllipse(b, n);
+            return;
+        }
+        // círculo menos outro deslocado para cima e à direita (arcos pelos pontos de interseção)
+        float R = s * 0.36f, r2 = R * 0.82f, dx = R * 0.62f, dy = -R * 0.5f, d = MathF.Sqrt(dx * dx + dy * dy), A = (R * R - r2 * r2 + d * d) / (2 * d), g = 180 / MathF.PI;
+        float al = MathF.Acos(A / R) * g, be = MathF.Acos((d - A) / r2) * g, fc = MathF.Atan2(dy, dx) * g;
+        using var p = new GraphicsPath();
+        p.AddArc(x - R, y - R, 2 * R, 2 * R, fc + al, 360 - 2 * al);
+        p.AddArc(x + dx - r2, y + dy - r2, 2 * r2, 2 * r2, fc + 180 + be, -2 * be);
+        using var br = new SolidBrush(Color.FromArgb(255, 224, 138)); c.G.FillPath(br, p);
+    }
+    // Nuvem branca (ou cinza, com chuva): base arredondada + dois "morros".
+    static void Nuvem(Ctx c, float x, float y, float w, bool escura)
+    {
+        using var p = new GraphicsPath(FillMode.Winding);
+        using (var b0 = Ctx.Caminho(new RectangleF(x - w * 0.5f, y, w, w * 0.3f), w * 0.15f)) p.AddPath(b0, false);
+        p.AddEllipse(x - w * 0.19f, y - w * 0.27f, w * 0.54f, w * 0.54f);
+        p.AddEllipse(x - w * 0.39f, y - w * 0.11f, w * 0.34f, w * 0.34f);
+        using (var pen = new Pen(Color.FromArgb(45, 0, 0, 0), 1.6f)) c.G.DrawPath(pen, p);
+        using var b = new LinearGradientBrush(new RectangleF(x - w / 2, y - w * 0.28f, w, w * 0.6f), escura ? Color.FromArgb(214, 219, 228) : Color.White,
+            escura ? Color.FromArgb(148, 158, 174) : Color.FromArgb(204, 212, 226), 90f);
+        c.G.FillPath(b, p);
+    }
+    // Gota azul (chuva), centrada em x, y.
+    public static void Gota(Ctx c, float x, float y, float s, Color cor)
+    {
+        float r = s * 0.28f, cy = y + s * 0.14f;
+        using var p = new GraphicsPath(); p.AddArc(x - r, cy - r, 2 * r, 2 * r, -30, 240); p.AddLine(x - r * 0.866f, cy - r * 0.5f, x, cy - 2 * r); p.CloseFigure();
+        using var b = new SolidBrush(cor); c.G.FillPath(b, p);
+    }
+    // Ícone + temperatura atual (usado pelos relógios); dir = encostado à direita.
+    public static void Mini(Ctx c, RectangleF r, float tam = 15, bool dir = false, Color? cor = null)
+    {
+        if (D == null) { c.Texto("—", r, tam, c.T.Texto2, h: dir ? Al.Fim : Al.Ini); return; }
+        var t = Graus(D.Temp); float tw = c.Medir(t, tam, P.Semi).Width, iw = tam * 1.3f, x = dir ? r.Right - tw - iw - 2 : r.X;
+        Icone(c, D.Cod, D.Dia, new RectangleF(x, r.Y, iw, r.Height), iw);
+        c.Texto(t, new RectangleF(x + iw + 2, r.Y, tw + 4, r.Height), tam, cor, P.Semi, Al.Ini);
     }
 }
 
@@ -119,28 +171,40 @@ abstract class ClimaW : Widget
     protected static ClimaPrev D => ClimaDados.D;
     protected static readonly CultureInfo Pt = new("pt-BR");
     protected static string Gr(float v) => ClimaDados.Graus(v);
+    protected static string Dsem(DateTime d) { var s = d.ToString("ddd", Pt).Replace(".", ""); return char.ToUpper(s[0]) + s[1..]; }   // "Sex"
 
     // Sem previsão: "Definir cidade", o erro ou "Carregando…".
-    protected static bool Vazio(Ctx c, RectangleF r)
+    protected static bool Vazio(Ctx c, RectangleF r, Color? cor = null)
     {
         if (D != null) return false;
-        c.Texto(ClimaDados.Cidade == "" ? "Definir cidade" : ClimaDados.Erro ?? "Carregando…", r, 12, c.T.Texto2);
+        c.Texto(ClimaDados.Cidade == "" ? "Definir cidade" : ClimaDados.Erro ?? "Carregando…", r, 11, cor ?? c.T.Texto2);
         return true;
     }
-    // Coluna rótulo / ícone / temperatura (por hora e próximos dias).
-    protected static void Coluna(Ctx c, RectangleF q, string rot, int cod, bool dia, float temp)
+    // Ícone grande, temperatura em negrito e uma linha cinza embaixo (lado esquerdo dos tiles).
+    protected static void Agora(Ctx c, RectangleF r, string sub, float lw)
     {
-        c.Texto(rot, q with { Height = 13 }, 10.5f, c.T.Texto2);
-        ClimaDados.Icone(c, cod, dia, new RectangleF(q.X, q.Y + 13, q.Width, 16), 14);
-        c.Texto(Gr(temp), new RectangleF(q.X, q.Y + 29, q.Width, 15), 11.5f, null, P.Semi);
+        ClimaDados.Icone(c, D.Cod, D.Dia, new RectangleF(r.X + 4, r.Y, 28, r.Height), 26);
+        c.Texto(Gr(D.Temp), new RectangleF(r.X + 35, r.Y + 4, lw - 35, 22), 19, null, P.Negrito, Al.Ini);
+        c.Texto(sub, new RectangleF(r.X + 36, r.Y + 26, lw - 36, 13), 9.5f, c.T.Texto2, h: Al.Ini);
     }
-    protected static void Horas(Ctx c, RectangleF r, int n)
+    // Coluna rótulo / ícone / temperatura (por hora e próximos dias); a mínima vai ao lado, em cinza.
+    protected static void Coluna(Ctx c, RectangleF q, string rot, int cod, bool dia, float temp, float? min = null, bool forte = false)
+    {
+        c.Texto(rot, new RectangleF(q.X, q.Y + 3, q.Width, 11), 9.5f, forte ? c.T.Texto : c.T.Texto2, forte ? P.Negrito : P.Semi);
+        ClimaDados.Icone(c, cod, dia, new RectangleF(q.X, q.Y + 14, q.Width, 15), 15);
+        string t = Gr(temp), m = min is float v ? Gr(v) : "";
+        float wt = c.Medir(t, 11, P.Negrito).Width, wm = m == "" ? 0 : c.Medir(m, 10).Width + 3, x = q.X + (q.Width - wt - wm) / 2;
+        c.Texto(t, new RectangleF(x, q.Y + 29, wt + 4, 13), 11, null, P.Negrito, Al.Ini);
+        if (m != "") c.Texto(m, new RectangleF(x + wt + 3, q.Y + 29.5f, wm + 4, 13), 10, c.T.Texto2, h: Al.Ini);
+    }
+    protected static void Horas(Ctx c, RectangleF r, int n, bool realce = false)
     {
         float w = r.Width / n;
         for (int i = 0; i < n && i < D.Horas.Count; i++)
         {
-            var h = D.Horas[i];
-            Coluna(c, new RectangleF(r.X + i * w, r.Y, w, r.Height), i == 0 && w >= 30 ? "Agora" : h.t.ToString(Cfg.D.H12 ? (w >= 32 ? "h tt" : "ht") : "H'h'", CultureInfo.InvariantCulture), h.cod, h.dia, h.temp);
+            var h = D.Horas[i]; var q = new RectangleF(r.X + i * w, r.Y, w, r.Height);
+            if (realce && i == 0) c.Ret(RectangleF.Inflate(q, -1, -3), Color.FromArgb(26, c.T.Texto), 8);   // coluna "Agora" realçada
+            Coluna(c, q, i == 0 && w >= 28 ? "Agora" : h.t.ToString(Cfg.D.H12 ? "htt" : "H'h'", CultureInfo.InvariantCulture), h.cod, h.dia, h.temp, forte: realce && i == 0);
         }
     }
     // Valor em cima, rótulo embaixo.
@@ -156,14 +220,14 @@ abstract class ClimaW : Widget
         if (ok) ClimaDados.Definir(v);
         if (D == null)
         {
-            c.Icone("", new RectangleF(r.X, r.Y + 70, r.Width, 60), 44, c.T.Texto2);
+            c.Icone("", new RectangleF(r.X, r.Y + 70, r.Width, 60), 44, c.T.Texto2);
             c.Texto(ClimaDados.Cidade == "" ? "Digite sua cidade abaixo para ver o clima." : ClimaDados.Erro ?? "Carregando…", new RectangleF(r.X, r.Y + 140, r.Width, 24), 13, c.T.Texto2);
             return;
         }
         var hj = D.Dias[0];
         // cabeçalho
-        ClimaDados.Icone(c, D.Cod, D.Dia, new RectangleF(r.X, r.Y, 46, 50), 34);
-        c.Texto(Gr(D.Temp), new RectangleF(r.X + 50, r.Y, 100, 50), 34, null, P.Semi, Al.Ini);
+        ClimaDados.Icone(c, D.Cod, D.Dia, new RectangleF(r.X, r.Y + 2, 46, 46), 42);
+        c.Texto(Gr(D.Temp), new RectangleF(r.X + 52, r.Y, 100, 50), 34, null, P.Negrito, Al.Ini);
         c.Texto(ClimaDados.Desc(D.Cod), new RectangleF(r.X + 140, r.Y + 6, r.Width - 140, 20), 15, null, P.Semi, Al.Fim);
         c.Texto($"{D.Nome}  ↑{Gr(hj.max)} ↓{Gr(hj.min)}", new RectangleF(r.X + 120, r.Y + 28, r.Width - 120, 16), 11.5f, c.T.Texto2, h: Al.Fim);
         // detalhes
@@ -181,8 +245,8 @@ abstract class ClimaW : Widget
         for (int i = 0; i < D.Dias.Count && i < 4; i++)
         {
             var d = D.Dias[i]; float yy = dr.Y + 4 + i * 22, x = dr.X + 10;
-            c.Texto(i == 0 ? "Hoje" : d.d.ToString("ddd", Pt), new RectangleF(x, yy, 44, 22), 12.5f, null, P.Semi, Al.Ini);
-            ClimaDados.Icone(c, d.cod, true, new RectangleF(x + 44, yy, 24, 22), 14);
+            c.Texto(i == 0 ? "Hoje" : Dsem(d.d), new RectangleF(x, yy, 44, 22), 12.5f, null, P.Semi, Al.Ini);
+            ClimaDados.Icone(c, d.cod, true, new RectangleF(x + 44, yy, 24, 22), 18);
             if (d.prob > 0) c.Texto($"{d.prob}%", new RectangleF(x + 70, yy, 36, 22), 11, Ctx.Azul, h: Al.Ini);
             c.Texto(Gr(d.min), new RectangleF(x + 104, yy, 32, 22), 12, c.T.Texto2, h: Al.Fim);
             var b = new RectangleF(x + 144, yy + 9, dr.Right - x - 196, 4); c.Ret(b, Color.FromArgb(36, c.T.Texto), 2);
@@ -197,14 +261,10 @@ class ClimaAgora : ClimaW
     public override string Id => "clima";
     public override string Nome => "Clima";
     public override string Descricao => "Temperatura agora, com a máxima e a mínima de hoje.";
-    public override float Largura => 96;
+    public override float Largura => 94;
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        if (Vazio(c, r)) return;
-        var h = D.Dias[0];
-        ClimaDados.Icone(c, D.Cod, D.Dia, new RectangleF(r.X, r.Y, 32, r.Height), 22);
-        c.Texto(Gr(D.Temp), new RectangleF(r.X + 34, r.Y + 4, r.Width - 34, 20), 17, null, P.Semi, Al.Ini);
-        c.Texto($"↑{Gr(h.max)} ↓{Gr(h.min)}", new RectangleF(r.X + 34, r.Y + 25, r.Width - 34, 15), 11, c.T.Texto2, h: Al.Ini);
+        if (!Vazio(c, r)) Agora(c, r, $"↑{Gr(D.Dias[0].max)} ↓{Gr(D.Dias[0].min)}", r.Width);
     }
 }
 
@@ -213,14 +273,21 @@ class ClimaDetalhes : ClimaW
     public override string Id => "clima_detalhes";
     public override string Nome => "Detalhes do clima";
     public override string Descricao => "Vento, chance de chuva e a variação do dia.";
-    public override float Largura => 190;
+    public override float Largura => 172;
     public override void Desenhar(Ctx c, RectangleF r)
     {
         if (Vazio(c, r)) return;
-        var h = D.Dias[0]; float w = r.Width / 3;
-        Celula(c, new RectangleF(r.X, r.Y + 3, w, 38), "Vento", $"{D.Vento:0} km/h", 14);
-        Celula(c, new RectangleF(r.X + w, r.Y + 3, w, 38), "Chuva", $"{h.prob}%", 14);
-        Celula(c, new RectangleF(r.X + 2 * w, r.Y + 3, w, 38), "Dia", $"{Gr(h.min)}–{Gr(h.max)}", 14);
+        var h = D.Dias[0]; var azul = Color.FromArgb(64, 156, 255);
+        Agora(c, r, ClimaDados.Desc(D.Cod), 92);
+        c.Ret(new RectangleF(r.X + 94, r.Y + 9, 1, r.Height - 18), c.T.Borda);
+        float x = r.X + 102, y = r.Y + 3.5f, lh = 12.4f;
+        for (int i = 0; i < 3; i++) c.Linha(new(x + (i == 1 ? 0 : 1.5f), y + 3 + i * 3.2f), new(x + new[] { 8f, 10, 6 }[i], y + 3 + i * 3.2f), azul, 1.3f);   // vento
+        ClimaDados.Gota(c, x + 5, y + lh * 1.5f, 10, azul);
+        c.Texto("↑↓", new RectangleF(x - 1, y + 2 * lh, 14, lh), 9, Ctx.Laranja, P.Negrito, Al.Ini);
+        var t = new RectangleF(x + 15, y, r.Right - x - 18, lh);
+        c.Texto($"{D.Vento:0} km/h", t, 10.5f, null, P.Semi, Al.Ini);
+        c.Texto($"{h.prob}%", t with { Y = y + lh }, 10.5f, null, P.Semi, Al.Ini);
+        c.Texto($"{Gr(h.max)} / {Gr(h.min)}", t with { Y = y + 2 * lh }, 10.5f, null, P.Semi, Al.Ini);
     }
 }
 
@@ -229,18 +296,15 @@ class ClimaPrevisao : ClimaW
     public override string Id => "previsao";
     public override string Nome => "Hoje e previsão";
     public override string Descricao => "Hoje ao lado dos próximos três dias.";
-    public override float Largura => 200;
+    public override float Largura => 216;
     public override void Desenhar(Ctx c, RectangleF r)
     {
         if (Vazio(c, r)) return;
-        var h = D.Dias[0];
-        ClimaDados.Icone(c, D.Cod, D.Dia, new RectangleF(r.X, r.Y, 30, r.Height), 20);
-        c.Texto(Gr(D.Temp), new RectangleF(r.X + 32, r.Y + 4, 52, 20), 17, null, P.Semi, Al.Ini);
-        c.Texto($"↑{Gr(h.max)} ↓{Gr(h.min)}", new RectangleF(r.X + 32, r.Y + 25, 56, 15), 10.5f, c.T.Texto2, h: Al.Ini);
-        c.Ret(new RectangleF(r.X + 90, r.Y + 8, 1, r.Height - 16), c.T.Borda);
-        float w = (r.Width - 94) / 3;
+        Agora(c, r, "Hoje", 82);
+        c.Ret(new RectangleF(r.X + 84, r.Y + 9, 1, r.Height - 18), c.T.Borda);
+        float w = (r.Width - 90) / 3;
         for (int i = 1; i < 4 && i < D.Dias.Count; i++)
-            Coluna(c, new RectangleF(r.X + 94 + (i - 1) * w, r.Y, w, r.Height), D.Dias[i].d.ToString("ddd", Pt), D.Dias[i].cod, true, D.Dias[i].max);
+            Coluna(c, new RectangleF(r.X + 87 + (i - 1) * w, r.Y, w, r.Height), Dsem(D.Dias[i].d), D.Dias[i].cod, true, D.Dias[i].max, D.Dias[i].min);
     }
 }
 
@@ -249,12 +313,19 @@ class ClimaStatus : ClimaW
     public override string Id => "clima_status";
     public override string Nome => "Clima em palavras";
     public override string Descricao => "As condições por extenso, com a cidade.";
-    public override float Largura => 180;
+    public override float Largura => 190;
+    public override bool Cartao => false;                  // o próprio card é azul (de dia) ou anil (à noite)
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        if (Vazio(c, r)) return;
-        c.Texto(ClimaDados.Desc(D.Cod), new RectangleF(r.X + 4, r.Y + 4, r.Width - 8, 20), 15, null, P.Semi, Al.Ini);
-        c.Texto($"{Gr(D.Temp)} em {D.Nome}", new RectangleF(r.X + 4, r.Y + 25, r.Width - 8, 15), 11.5f, c.T.Texto2, h: Al.Ini);
+        bool dia = D?.Dia != false;
+        using (var p = Ctx.Caminho(r, 12)) using (var b = new LinearGradientBrush(r, dia ? Color.FromArgb(92, 168, 255) : Color.FromArgb(60, 74, 132), dia ? Color.FromArgb(30, 108, 230) : Color.FromArgb(22, 28, 62), 50f)) c.G.FillPath(b, p);
+        if (c.Sobre(r)) c.Ret(r, Color.FromArgb(28, 255, 255, 255), 12);
+        if (Vazio(c, r, Color.White)) return;
+        string t = Gr(D.Temp), s = ClimaDados.Desc(D.Cod); float tw = c.Medir(t, 30, P.Leve).Width, aw = r.Width - tw - 52;
+        ClimaDados.Icone(c, D.Cod, D.Dia, new RectangleF(r.Right - 32, r.Y + 8, 30, 30), 30);
+        c.Texto(t, new RectangleF(r.Right - 35 - tw, r.Y, tw + 4, r.Height), 30, Color.White, P.Leve, Al.Ini);
+        c.Texto(s, new RectangleF(r.X + 11, r.Y + 5, aw, 19), Math.Clamp(13.5f * aw / c.Medir(s, 13.5f, P.Negrito).Width, 9.5f, 13.5f), Color.White, P.Negrito, Al.Ini);
+        c.Texto(D.Nome, new RectangleF(r.X + 11, r.Y + 24, aw, 15), 11.5f, Color.FromArgb(225, 255, 255, 255), h: Al.Ini);
     }
 }
 
@@ -263,8 +334,8 @@ class ClimaHoras : ClimaW
     public override string Id => "horario";
     public override string Nome => "Por hora";
     public override string Descricao => "A previsão das próximas seis horas.";
-    public override float Largura => 210;
-    public override void Desenhar(Ctx c, RectangleF r) { if (!Vazio(c, r)) Horas(c, r, 6); }
+    public override float Largura => 206;
+    public override void Desenhar(Ctx c, RectangleF r) { if (!Vazio(c, r)) Horas(c, RectangleF.Inflate(r, -4, 0), 6, true); }
 }
 
 class ClimaSol : ClimaW
@@ -272,21 +343,33 @@ class ClimaSol : ClimaW
     public override string Id => "sol";
     public override string Nome => "Nascer e pôr do sol";
     public override string Descricao => "Onde o sol está entre o nascer e o pôr.";
-    public override float Largura => 124;
+    public override float Largura => Cfg.D.H12 ? 150 : 140;
     public override void Desenhar(Ctx c, RectangleF r)
     {
         if (Vazio(c, r)) return;
-        var d = D.Dias[0]; string hm = Cfg.D.H12 ? "h:mm" : "HH:mm";
-        float f = (float)((D.Agora - d.nascer) / (d.por - d.nascer)), k = Math.Clamp(f, 0, 1), chao = r.Y + 27;
-        var a = new RectangleF(r.X + 18, r.Y + 6, r.Width - 36, 42);     // elipse; só a metade de cima aparece
-        c.Linha(new(r.X + 4, chao), new(r.Right - 4, chao), Color.FromArgb(60, c.T.Texto), 1);
-        using (var p = new Pen(Color.FromArgb(80, c.T.Texto), 1.3f) { DashStyle = DashStyle.Dash }) c.G.DrawArc(p, a, 180, 180);
-        if (k > 0.01f) { using var p = new Pen(Ctx.Laranja, 2f); c.G.DrawArc(p, a, 180, 180 * k); }
-        double ang = Math.PI * (1 + k);
-        float sx = a.X + a.Width / 2 * (1 + (float)Math.Cos(ang)), sy = chao + a.Height / 2 * (float)Math.Sin(ang);
-        c.Circulo(new RectangleF(sx - 4.5f, sy - 4.5f, 9, 9), f is >= 0 and <= 1 ? Ctx.Laranja : c.T.Texto2);
-        c.Texto(d.nascer.ToString(hm), new RectangleF(r.X + 2, chao + 5, 50, 12), 10.5f, c.T.Texto2, h: Al.Ini);
-        c.Texto(d.por.ToString(hm), new RectangleF(r.Right - 52, chao + 5, 50, 12), 10.5f, c.T.Texto2, h: Al.Fim);
+        var d = D.Dias[0]; string hm = Cfg.D.H12 ? "h:mm tt" : "HH:mm";
+        float f = (float)((D.Agora - d.nascer) / (d.por - d.nascer)), k = Math.Clamp(f, 0, 1);
+        // arco raso: trecho de um círculo grande que passa pelas pontas e pelo topo
+        float W = r.Width - 14, s = 10, R = (W * W / 4 + s * s) / (2 * s), th = MathF.Asin(W / 2 / R) * 180 / MathF.PI, cx = r.X + r.Width / 2, top = r.Y + 8;
+        var a = new RectangleF(cx - R, top, 2 * R, 2 * R);
+        using (var p = new Pen(Color.FromArgb(55, c.T.Texto), 1.6f)) c.G.DrawArc(p, a, 270 - th, 2 * th);
+        if (k > 0.01f) using (var p = new Pen(Ctx.Laranja, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round }) c.G.DrawArc(p, a, 270 - th, 2 * th * k);
+        float ang = (270 - th + 2 * th * k) * MathF.PI / 180, sx = cx + R * MathF.Cos(ang), sy = top + R + R * MathF.Sin(ang);
+        bool ceu = f is >= 0 and <= 1;
+        if (ceu) c.Circulo(new RectangleF(sx - 6, sy - 6, 12, 12), Color.FromArgb(80, Ctx.Amarelo));
+        c.Circulo(new RectangleF(sx - 3.5f, sy - 3.5f, 7, 7), ceu ? Ctx.Amarelo : c.T.Texto2);
+        Horizonte(c, r.X + 14, r.Y + 33, 12, true);
+        Horizonte(c, r.Right - 14, r.Y + 33, 12, false);
+        c.Texto(d.nascer.ToString(hm, CultureInfo.InvariantCulture), new RectangleF(r.X + 24, r.Y + 26, 60, 14), 10.5f, null, P.Negrito, Al.Ini);
+        c.Texto(d.por.ToString(hm, CultureInfo.InvariantCulture), new RectangleF(r.Right - 84, r.Y + 26, 60, 14), 10.5f, null, P.Negrito, Al.Fim);
+    }
+    // Meio sol laranja na linha do horizonte, com seta para cima (nascer) ou para baixo (pôr).
+    static void Horizonte(Ctx c, float x, float y, float s, bool sobe)
+    {
+        var cor = Ctx.Laranja; float h = y + s * 0.2f, t = y - s * 0.5f, k = sobe ? 2.5f : -2.5f, b = sobe ? t : t + 2.5f;
+        using (var br = new SolidBrush(cor)) c.G.FillPie(br, x - s * 0.28f, h - s * 0.28f, s * 0.56f, s * 0.56f, 180, 180);
+        c.Linha(new(x - s * 0.5f, h + 0.6f), new(x + s * 0.5f, h + 0.6f), cor, 1.3f);
+        c.Linha(new(x - 2.5f, b + k), new(x, b), cor, 1.3f); c.Linha(new(x, b), new(x + 2.5f, b + k), cor, 1.3f);
     }
     public override string Dica => D is { } d ? $"Nascer do sol {d.Dias[0].nascer:HH:mm} · Pôr do sol {d.Dias[0].por:HH:mm}" : Nome;
 }

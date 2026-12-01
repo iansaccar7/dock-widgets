@@ -141,13 +141,24 @@ abstract class MidiaWidget : Widget
     protected static void Capa(Ctx c, RectangleF r, float raio)
     {
         if (MidiaSessao.Capa != null) { c.Imagem(MidiaSessao.Capa, r, raio); return; }
-        c.Ret(r, Color.FromArgb(30, c.T.Texto), raio); c.Icone("", r, r.Height * 0.42f, c.T.Texto2);
+        using (var p = Ctx.Caminho(r, raio)) using (var b = new LinearGradientBrush(r, Color.FromArgb(160, 160, 166), Color.FromArgb(26, 26, 30), 55f)) c.G.FillPath(b, p);   // disco genérico
+        var d = RectangleF.Inflate(r, -r.Width * 0.24f, -r.Height * 0.24f); c.Borda(d, Color.FromArgb(170, 255, 255, 255), d.Width / 2, 0.8f);
+        c.Circulo(RectangleF.Inflate(d, -d.Width * 0.44f, -d.Height * 0.44f), Color.White);
     }
-    protected static void Faixa(Ctx c, RectangleF r)                // título e artista (ou "Nada tocando")
+    // título em negrito e artista em cinza (ou "Nada tocando"); cy = centro do título, dy = distância até o artista
+    protected static void Faixa(Ctx c, float x, float cy, float w, float tamT, float tamA, float dy)
     {
-        if (!MidiaSessao.Tem) { c.Texto("Nada tocando", r, 13, c.T.Texto2, h: Al.Ini); return; }
-        c.Texto(MidiaSessao.Titulo, r with { Y = r.Y + 5, Height = 19 }, 13.5f, null, P.Semi, Al.Ini);
-        c.Texto(MidiaSessao.Artista, r with { Y = r.Y + 24, Height = 16 }, 11.5f, c.T.Texto2, h: Al.Ini);
+        if (!MidiaSessao.Tem) { c.Texto("Nada tocando", new RectangleF(x, cy + dy / 2 - 9, w, 18), tamT, c.T.Texto2, P.Semi, Al.Ini); return; }
+        c.Texto(MidiaSessao.Titulo, new RectangleF(x, cy - 9, w, 18), tamT, null, P.Negrito, Al.Ini);
+        c.Texto(MidiaSessao.Artista, new RectangleF(x, cy + dy - 8, w, 16), tamA, c.T.Texto2, h: Al.Ini);
+    }
+    // capa quadrada à esquerda, faixa no meio e botão redondo de tocar/pausar à direita
+    protected static void Linha(Ctx c, RectangleF r, float capa, float tamT, float tamA)
+    {
+        float m = (r.Height - capa) / 2, x = r.X + m + capa + 9, dy = tamT + 1.5f; var b = new RectangleF(r.Right - 34, r.Y + 9, 26, 26);
+        Capa(c, new RectangleF(r.X + m + 1, r.Y + m, capa, capa), 7);
+        Faixa(c, x, r.Y + r.Height / 2 - dy / 2, b.X - 6 - x, tamT, tamA, dy);
+        if (MidiaSessao.Tem) { c.Circulo(b, Color.FromArgb(26, c.T.Texto)); Botao(c, b, 20, 10.5f); }
     }
     protected static void Botao(Ctx c, RectangleF r, int slot, float tam, Color? cor = null)
     {
@@ -183,17 +194,8 @@ class MidiaAgora : MidiaWidget
     public override string Id => "agora";
     public override string Nome => "Tocando agora";
     public override string Descricao => "Capa, título, artista e controles do que está tocando em qualquer app.";
-    public override float Largura => 250;
-    public override void Desenhar(Ctx c, RectangleF r)
-    {
-        Capa(c, new RectangleF(r.X + 4, r.Y + 4, 36, 36), 8);
-        Faixa(c, new RectangleF(r.X + 48, r.Y, r.Width - 48 - (MidiaSessao.Tem ? 96 : 4), r.Height));
-        if (!MidiaSessao.Tem) return;
-        float x = r.Right - 94;
-        Botao(c, new RectangleF(x, r.Y + 8, 28, 28), 17, 13);
-        Botao(c, new RectangleF(x + 30, r.Y + 6, 32, 32), 20, 16);
-        Botao(c, new RectangleF(x + 64, r.Y + 8, 28, 28), 16, 13);
-    }
+    public override float Largura => 210;
+    public override void Desenhar(Ctx c, RectangleF r) => Linha(c, r, 34, 13, 11.5f);
 }
 
 class MidiaCompacto : MidiaWidget
@@ -201,12 +203,8 @@ class MidiaCompacto : MidiaWidget
     public override string Id => "agora_compacto";
     public override string Nome => "Tocando agora (compacto)";
     public override string Descricao => "Título, artista e tocar/pausar num tile menor.";
-    public override float Largura => 170;
-    public override void Desenhar(Ctx c, RectangleF r)
-    {
-        Faixa(c, new RectangleF(r.X + 8, r.Y, r.Width - 8 - (MidiaSessao.Tem ? 40 : 4), r.Height));
-        if (MidiaSessao.Tem) Botao(c, new RectangleF(r.Right - 36, r.Y + 6, 32, 32), 20, 15);
-    }
+    public override float Largura => 200;
+    public override void Desenhar(Ctx c, RectangleF r) => Linha(c, r, 32, 12, 10.5f);
 }
 
 class MidiaMini : MidiaWidget
@@ -219,9 +217,9 @@ class MidiaMini : MidiaWidget
     public override SizeF Painel => SizeF.Empty;
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        var q = new RectangleF(r.X + (r.Width - 34) / 2, r.Y + 5, 34, 34);
-        c.Anel(q, MidiaSessao.Frac, null, 3);
-        c.Icone(MidiaSessao.Tem ? GlifoTocar : "", q, 13, MidiaSessao.Tem ? null : c.T.Texto2);
+        var q = new RectangleF(r.X + (r.Width - 28) / 2, r.Y + 8, 28, 28);       // anel branco do progresso com o play no meio
+        c.Anel(q, MidiaSessao.Frac, c.T.Texto, 2.5f);
+        c.Icone(MidiaSessao.Tem ? GlifoTocar : "", q, 10, MidiaSessao.Tem ? null : c.T.Texto2);
     }
     public override void Acao() => MidiaSessao.Comando(20);
 }
@@ -231,19 +229,16 @@ class MidiaBarra : MidiaWidget
     public override string Id => "agora_barra";
     public override string Nome => "Tocando agora em barra";
     public override string Descricao => "A faixa atual com barra de progresso e botão de pular.";
-    public override float Largura => 220;
-    public override void Desenhar(Ctx c, RectangleF r)
+    public override float Largura => 224;
+    public override void Desenhar(Ctx c, RectangleF r)                         // capa, título/artista, barra fina; play redondo e pular
     {
-        var t = new RectangleF(r.X + 8, r.Y + 6, r.Width - 8 - 40, 19);
-        if (!MidiaSessao.Tem) c.Texto("Nada tocando", t, 13, c.T.Texto2, h: Al.Ini);
-        else
-        {
-            float w = Math.Min(c.Medir(MidiaSessao.Titulo, 13, P.Semi).Width + 1, t.Width);
-            c.Texto(MidiaSessao.Titulo, t with { Width = w }, 13, null, P.Semi, Al.Ini, Al.Fim);
-            if (MidiaSessao.Artista != "") c.Texto(" · " + MidiaSessao.Artista, t with { X = t.X + w, Width = t.Width - w }, 12, c.T.Texto2, h: Al.Ini, v: Al.Fim);
-        }
-        c.Barra(new RectangleF(t.X, r.Y + 31, t.Width, 4), MidiaSessao.Frac);
-        if (MidiaSessao.Tem) Botao(c, new RectangleF(r.Right - 36, r.Y + 6, 32, 32), 16, 14);
+        float x = r.X + 48, w = r.Width - 48 - 66;
+        Capa(c, new RectangleF(r.X + 6, r.Y + 5, 34, 34), 7);
+        Faixa(c, x, r.Y + 12.5f, w, 12, 10, 10.5f);
+        c.Barra(new RectangleF(x, r.Y + 32, w, 3), MidiaSessao.Frac, c.T.Texto);
+        if (!MidiaSessao.Tem) return;
+        var p = new RectangleF(r.Right - 56, r.Y + 10, 24, 24); c.Circulo(p, Color.FromArgb(26, c.T.Texto)); Botao(c, p, 20, 10);
+        Botao(c, new RectangleF(r.Right - 29, r.Y + 11, 22, 22), 16, 11);
     }
 }
 
@@ -316,27 +311,26 @@ class MidiaSaida : Widget
     public override string Nome => "Saída de áudio";
     public override string Categoria => Cat.Midia;
     public override string Descricao => "Dispositivo de som atual e volume; a roda do mouse ajusta e o ícone muta.";
-    public override float Largura => 190;
+    public override float Largura => 168;
     public override bool RealceProprio => true;
     public override string Dica => MidiaAudio.Saida.Nome;
     public override void Tick() => MidiaAudio.Ler(MidiaAudio.Saida, 0);
 
-    public override void Desenhar(Ctx c, RectangleF r)
+    public override void Desenhar(Ctx c, RectangleF r)                         // ícone (muta) + nome do dispositivo + %, barra azul grossa
     {
         var a = MidiaAudio.Saida;
         float d = c.Roda(r); if (d != 0) MidiaAudio.Volume(a, a.Vol + d * 0.02f);
-        var ic = new RectangleF(r.X + 2, r.Y + 4, 36, 36);
-        if (c.Botao(ic, a.Mudo ? "Ativar som" : "Mutar")) MidiaAudio.Mutar(a);
-        c.Icone(a.Mudo ? "" : a.Vol < 0.01f ? "" : a.Vol < 0.34f ? "" : a.Vol < 0.67f ? "" : "", ic, 16, a.Mudo ? Ctx.Vermelho : a.V == null ? c.T.Texto2 : null);
-        float x = r.X + 44, w = r.Right - x - 4;
-        c.Texto(a.Nome, new RectangleF(x, r.Y + 4, w, 16), 11.5f, c.T.Texto2, h: Al.Ini);
-        var s = new RectangleF(x - 6, r.Y + 21, w - 30, 20);                        // área do controle deslizante
-        var b = new RectangleF(s.X + 6, s.Y + s.Height / 2 - 2, s.Width - 12, 4);
+        var ic = new RectangleF(r.X + 7, r.Y + 3, 18, 18);
+        c.Circulo(ic, Color.FromArgb(22, c.T.Texto));
+        if (c.Botao(RectangleF.Inflate(ic, 2, 2), a.Mudo ? "Ativar som" : "Mutar", 11)) MidiaAudio.Mutar(a);
+        c.Icone(a.Mudo ? "" : a.Vol < 0.01f ? "" : a.Vol < 0.34f ? "" : a.Vol < 0.67f ? "" : "", ic, 10, a.Mudo ? Ctx.Vermelho : c.T.Texto2);
+        var h = new RectangleF(ic.Right + 6, r.Y + 3, r.Right - ic.Right - 15, 18);
+        c.Texto(a.V == null ? "—" : $"{a.Vol * 100:0}%", h, 12, c.T.Texto2, P.Semi, Al.Fim);
+        c.Texto(a.Nome.Split(" (")[0], h with { Width = h.Width - 38 }, 12, null, P.Negrito, Al.Ini);   // "Alto-falantes (Realtek…)" → "Alto-falantes"
+        var b = new RectangleF(r.X + 9, r.Y + 22, r.Width - 18, 15); var s = RectangleF.Inflate(b, 0, 4);
         float? alvo = c.Clique is PointF p && c.Clicou(s) ? p.X : Control.MouseButtons == MouseButtons.Left && c.Sobre(s) ? c.Mouse.X : null;
         if (alvo is float px) MidiaAudio.Volume(a, (px - b.X) / b.Width);
-        c.Barra(b, a.Vol, a.Mudo ? c.T.Texto2 : null);
-        c.Circulo(new RectangleF(b.X + b.Width * a.Vol - 6, b.Y - 4, 12, 12), a.Mudo ? c.T.Texto2 : c.T.Texto);
-        c.Texto(a.V == null ? "—" : $"{a.Vol * 100:0}", new RectangleF(s.Right, r.Y + 19, w - s.Width + 6, 22), 15, null, P.Semi, Al.Fim);
+        ControlesUi.Barra(c, b, a.Vol, a.Mudo || a.V == null ? c.T.Texto2 : Ctx.Azul);
     }
 }
 
@@ -346,19 +340,19 @@ class MidiaMicrofone : Widget
     public override string Nome => "Microfone";
     public override string Categoria => Cat.Midia;
     public override string Descricao => "Muta o microfone e o som de todos os apps de uma vez, como numa chamada.";
-    public override float Largura => 92;
+    public override float Largura => 80;
     public override bool RealceProprio => true;
     public override void Tick() { MidiaAudio.Ler(MidiaAudio.Mic, 1); MidiaAudio.Ler(MidiaAudio.Saida, 0); }
 
-    public override void Desenhar(Ctx c, RectangleF r)
+    public override void Desenhar(Ctx c, RectangleF r)                         // dois círculos: microfone e fone (vermelho = mudo)
     {
-        Chave(c, new RectangleF(r.X + 4, r.Y + 3, 40, 38), MidiaAudio.Mic, "", "", "microfone");
-        Chave(c, new RectangleF(r.X + 48, r.Y + 3, 40, 38), MidiaAudio.Saida, "", "", "som");
+        Chave(c, new RectangleF(r.X + 6, r.Y + 6.5f, 31, 31), MidiaAudio.Mic, "", "", "microfone");
+        Chave(c, new RectangleF(r.X + 43, r.Y + 6.5f, 31, 31), MidiaAudio.Saida, "", "", "som");
     }
     static void Chave(Ctx c, RectangleF q, MidiaAudio.Disp d, string lig, string desl, string nome)
     {
-        c.Ret(q, d.Mudo ? Color.FromArgb(220, Ctx.Vermelho) : Color.FromArgb(18, c.T.Texto), 10);
-        if (c.Botao(q, d.V == null ? d.Nome : (d.Mudo ? "Ativar " : "Mutar ") + nome, 10)) MidiaAudio.Mutar(d);
-        c.Icone(d.Mudo ? desl : lig, q, 16, d.Mudo ? Color.White : d.V == null ? c.T.Texto2 : null);
+        c.Circulo(q, d.Mudo ? Color.FromArgb(220, Ctx.Vermelho) : Color.FromArgb(22, c.T.Texto));
+        if (c.Botao(q, d.V == null ? d.Nome : (d.Mudo ? "Ativar " : "Mutar ") + nome, q.Height / 2)) MidiaAudio.Mutar(d);
+        c.Icone(d.Mudo ? desl : lig, q, 14, d.Mudo ? Color.White : d.V == null ? c.T.Texto2 : null);
     }
 }

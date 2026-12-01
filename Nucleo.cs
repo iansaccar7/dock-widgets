@@ -12,7 +12,7 @@ record Tema(string Nome, Color Fundo, Color Painel, Color Borda, Color Card, Col
     [
         new("Black", Color.FromArgb(242, 12, 12, 14), Color.FromArgb(250, 18, 18, 20), Color.FromArgb(38, 255, 255, 255), Color.FromArgb(255, 30, 30, 33), Color.White, Color.FromArgb(150, 150, 158), Color.FromArgb(10, 132, 255), Color.FromArgb(28, 255, 255, 255), 0),
         new("White", Color.FromArgb(245, 246, 246, 248), Color.FromArgb(252, 248, 248, 250), Color.FromArgb(30, 0, 0, 0), Color.FromArgb(255, 255, 255, 255), Color.FromArgb(28, 28, 30), Color.FromArgb(112, 112, 120), Color.FromArgb(0, 122, 255), Color.FromArgb(16, 0, 0, 0), 0),
-        new("Liquid Glass", Color.FromArgb(70, 255, 255, 255), Color.FromArgb(215, 36, 36, 42), Color.FromArgb(110, 255, 255, 255), Color.FromArgb(46, 255, 255, 255), Color.White, Color.FromArgb(215, 255, 255, 255), Color.White, Color.FromArgb(40, 255, 255, 255), 3),
+        new("Liquid Glass", Color.FromArgb(42, 255, 255, 255), Color.FromArgb(215, 36, 36, 42), Color.FromArgb(80, 255, 255, 255), Color.FromArgb(30, 255, 255, 255), Color.White, Color.FromArgb(215, 255, 255, 255), Color.White, Color.FromArgb(36, 255, 255, 255), 3),
         new("iOS Glass", Color.FromArgb(175, 248, 248, 250), Color.FromArgb(235, 248, 248, 250), Color.FromArgb(140, 255, 255, 255), Color.FromArgb(170, 255, 255, 255), Color.FromArgb(22, 22, 24), Color.FromArgb(92, 92, 98), Color.FromArgb(0, 122, 255), Color.FromArgb(18, 0, 0, 0), 3),
         new("Midnight", Color.FromArgb(242, 9, 12, 28), Color.FromArgb(250, 12, 16, 34), Color.FromArgb(48, 130, 150, 255), Color.FromArgb(255, 20, 26, 50), Color.FromArgb(236, 240, 255), Color.FromArgb(128, 138, 180), Color.FromArgb(110, 140, 255), Color.FromArgb(30, 140, 160, 255), 0),
     ];
@@ -22,7 +22,7 @@ record Tema(string Nome, Color Fundo, Color Painel, Color Borda, Color Card, Col
 // ===================== Configuração (%AppData%\Dock\config.json) =====================
 class Dados
 {
-    public string Tema { get; set; } = "Black";
+    public string Tema { get; set; } = "Liquid Glass";                       // vidro, como o dock do Mac
     public int Tamanho { get; set; } = 1;                 // 0 P, 1 M, 2 G
     public bool Topo { get; set; }
     public bool H12 { get; set; }
@@ -34,12 +34,12 @@ static class Cfg
 {
     static readonly string Pasta = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Dock");
     public static Dados D = Carregar();
-    static bool sujo;
+    static bool sujo; static readonly object trava = new();             // widgets gravam de outras threads (renovação de token)
     static Dados Carregar() { try { return JsonSerializer.Deserialize<Dados>(File.ReadAllText(Arquivo("config.json"))) ?? new(); } catch { return new(); } }
     public static void Salvar() => sujo = true;
-    public static void Gravar() { if (!sujo) return; sujo = false; try { File.WriteAllText(Arquivo("config.json"), JsonSerializer.Serialize(D)); } catch { } }
-    public static T Ler<T>(string k, T padrao) { try { return D.Extra.TryGetValue(k, out var e) ? e.Deserialize<T>() : padrao; } catch { return padrao; } }
-    public static void Por<T>(string k, T v) { D.Extra[k] = JsonSerializer.SerializeToElement(v); Salvar(); }
+    public static void Gravar() { lock (trava) { if (!sujo) return; sujo = false; try { File.WriteAllText(Arquivo("config.json"), JsonSerializer.Serialize(D)); } catch { } } }
+    public static T Ler<T>(string k, T padrao) { lock (trava) { try { return D.Extra.TryGetValue(k, out var e) ? e.Deserialize<T>() : padrao; } catch { return padrao; } } }
+    public static void Por<T>(string k, T v) { var j = JsonSerializer.SerializeToElement(v); lock (trava) { D.Extra[k] = j; sujo = true; } }
     public static float Escala => D.Tamanho switch { 0 => 0.86f, 2 => 1.18f, _ => 1f };
     public static string Arquivo(string nome) { Directory.CreateDirectory(Pasta); return Path.Combine(Pasta, nome); }
 }
@@ -53,7 +53,8 @@ static class Net
 static class Cat
 {
     public const string Apps = "Apps e Arquivos", Sistema = "Sistema", Midia = "Mídia e Áudio", Produtividade = "Produtividade",
-        Clima = "Clima", Mercado = "Ações e Cripto", Relogios = "Relógios";
+        Clima = "Clima", Mercado = "Ações e Cripto", Relogios = "Relógios",
+        IA = "IA", Financas = "Finanças", Analytics = "Analytics", Dev = "Desenvolvedor", Online = "Online e e-mail", Social = "Social";
 }
 
 // ===================== Widget =====================
@@ -66,6 +67,7 @@ abstract class Widget
     public virtual float Largura => 110;                  // largura lógica no dock (altura sempre 44)
     public virtual string Dica => Nome;
     public virtual bool RealceProprio => false;           // true: o widget desenha o próprio realce (vários botões)
+    public virtual bool Cartao => true;                   // false: sem o card de vidro atrás (ex.: ícones de apps soltos)
     public virtual SizeF Painel => SizeF.Empty;           // tamanho do card que abre ao clicar (Empty = sem card)
     public abstract void Desenhar(Ctx c, RectangleF r);
     public virtual void DesenharPainel(Ctx c, RectangleF r) { }
@@ -146,6 +148,29 @@ class Ctx
     }
     public void Borda(RectangleF r, Color cor, float raio = 0, float esp = 1) { using var pen = new Pen(cor, esp); using var p = Caminho(r, raio); G.DrawPath(pen, p); }
     public void Card(RectangleF r, float raio = 10) => Ret(r, T.Card, raio);
+    public Color SobreDestaque => T.Destaque.GetBrightness() > 0.7f ? Color.FromArgb(24, 24, 26) : Color.White;   // texto legível sobre a cor de destaque
+    public void Cartao(RectangleF r, float raio = 12) { Ret(r, T.Card, raio); Borda(RectangleF.Inflate(r, -0.5f, -0.5f), T.Borda, raio); }   // card de vidro do dock
+
+    // Ícone colorido no estilo de app (quadrado arredondado) com glifo da Segoe Fluent Icons, letra ou imagem.
+    public void IconeApp(RectangleF r, Color fundo, string glifo = null, string letra = null, Color? tinta = null, Image img = null)
+    {
+        static Color Claro(Color c) => Color.FromArgb(c.A, c.R + (255 - c.R) / 6, c.G + (255 - c.G) / 6, c.B + (255 - c.B) / 6);
+        using (var p = Caminho(r, r.Width * 0.26f)) using (var b = new LinearGradientBrush(RectangleF.Inflate(r, 0, 1), Claro(fundo), fundo, 90f)) G.FillPath(b, p);
+        if (img != null) Imagem(img, RectangleF.Inflate(r, -r.Width * 0.18f, -r.Height * 0.18f), 0);
+        else if (glifo != null) Icone(glifo, r, r.Height * 0.5f, tinta ?? Color.White);
+        else if (letra != null) Texto(letra, r, r.Height * 0.5f, tinta ?? Color.White, P.Negrito);
+    }
+
+    // Texto com quebra de linha (explicações em cards).
+    public void Paragrafo(string s, RectangleF r, float tam, Color? cor = null, P peso = P.Normal)
+    {
+        if (string.IsNullOrEmpty(s)) return;
+        using var b = new SolidBrush(cor ?? T.Texto2); using var sf = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisWord };
+        G.DrawString(s, Fonte(tam, peso), b, r, sf);
+    }
+
+    // 8.900 → "8,9 mil"; 1.250.000 → "1,3 mi".
+    public static string Compacto(double v) => Math.Abs(v) >= 1e6 ? (v / 1e6).ToString("0.#") + " mi" : Math.Abs(v) >= 1e4 ? (v / 1e3).ToString("0.#") + " mil" : v.ToString("#,0");
     public void Circulo(RectangleF r, Color cor) { using var b = new SolidBrush(cor); G.FillEllipse(b, r); }
     public void Linha(PointF a, PointF b, Color cor, float esp = 1.5f) { using var p = new Pen(cor, esp) { StartCap = LineCap.Round, EndCap = LineCap.Round }; G.DrawLine(p, a, b); }
 
@@ -197,25 +222,26 @@ class Ctx
     }
 
     // Campo de texto de uma linha (só em cards e janelas que recebem foco). Retorna o texto; enter = true quando apertou Enter.
-    public string Entrada(RectangleF r, string id, string dica, out bool enter, string valor = "", bool limpar = false)
+    public string Entrada(RectangleF r, string id, string dica, out bool enter, string valor = "", bool limpar = false, bool senha = false)
     {
         enter = false;
-        if (J == null) { Ret(r, Color.FromArgb(22, T.Texto), 8); Texto(string.IsNullOrEmpty(valor) ? dica : valor, RectangleF.Inflate(r, -10, 0), 13, string.IsNullOrEmpty(valor) ? T.Texto2 : T.Texto, h: Al.Ini); return valor; }
+        string Ver(string s) => senha && !string.IsNullOrEmpty(s) ? new string('•', s.Length) : s;          // senha: mostra só bolinhas
+        if (J == null) { Ret(r, Color.FromArgb(22, T.Texto), 8); Texto(string.IsNullOrEmpty(valor) ? dica : Ver(valor), RectangleF.Inflate(r, -10, 0), 13, string.IsNullOrEmpty(valor) ? T.Texto2 : T.Texto, h: Al.Ini); return valor; }
         bool f = J.Foco == id;
-        if (Clicou(r) && !f) { J.Foco = id; J.Buffer = valor ?? ""; f = true; }
+        if (Clicou(r) && !f) { J.Foco = id; J.Buffer = senha ? "" : valor ?? ""; f = true; }
         Ret(r, Color.FromArgb(f ? 36 : 20, T.Texto), 8);
         if (f) Borda(r, T.Destaque, 8, 1.2f);
-        var t = f ? J.Buffer : valor; var ri = RectangleF.Inflate(r, -10, 0);
+        var t = Ver(f ? J.Buffer : valor); var ri = RectangleF.Inflate(r, -10, 0);
         if (string.IsNullOrEmpty(t)) Texto(dica, ri, 13, T.Texto2, h: Al.Ini);
         else Texto(t, ri, 13, T.Texto, h: Medir(t, 13).Width > ri.Width ? Al.Fim : Al.Ini);
         if (f) { float w = Math.Min(Medir(t, 13).Width, ri.Width); Ret(new RectangleF(ri.X + w + 1, r.Y + r.Height * 0.25f, 1.3f, r.Height * 0.5f), T.Texto); }
         if (f && J.Enter)
         {
             enter = true; J.Enter = false; var res = J.Buffer;
-            if (limpar) J.Buffer = ""; else J.Foco = null;
+            if (limpar || senha) J.Buffer = ""; if (!limpar) J.Foco = null;
             return res;
         }
-        return t;
+        return f ? J.Buffer : valor;
     }
 }
 
@@ -252,9 +278,10 @@ abstract class Camada : Form
         var t = Tamanho(); float e = E;
         var px = new Size(Math.Max(1, (int)Math.Ceiling(t.Width * e)), Math.Max(1, (int)Math.Ceiling(t.Height * e)));
         var pos = Posicao(px);
-        using var bmp = new Bitmap(px.Width, px.Height, PixelFormat.Format32bppPArgb);
+        var bmp = Tela(px);
         using (var g = Graphics.FromImage(bmp))
         {
+            g.Clear(Color.Transparent);
             g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.ScaleTransform(e, e);
@@ -264,17 +291,40 @@ abstract class Camada : Form
             c.RodaPendente = 0; c.Duplo = false; c.G = null;
         }
         if (IsDisposed) return;
-        if (Bounds != new Rectangle(pos, px)) Bounds = new Rectangle(pos, px);
-        var scr = W.GetDC(0); var mem = W.CreateCompatibleDC(scr); var hb = bmp.GetHbitmap(Color.FromArgb(0)); var old = W.SelectObject(mem, hb);
+        if (Bounds != new Rectangle(pos, px)) { Bounds = new Rectangle(pos, px); Recortar(px); }
         var pt = pos; var sz = px; var sp = Point.Empty; var bl = new W.BLEND { Alpha = 255, Format = 1 };
-        W.UpdateLayeredWindow(Handle, scr, ref pt, ref sz, mem, ref sp, 0, ref bl, 2);
-        W.SelectObject(mem, old); W.DeleteObject(hb); W.DeleteDC(mem); W.ReleaseDC(0, scr);
+        W.UpdateLayeredWindow(Handle, 0, ref pt, ref sz, dc, ref sp, 0, ref bl, 2);
         if (c.Dica != dicaAtual) { dicaAtual = c.Dica; tip.SetToolTip(this, dicaAtual); }
     }
 
-    public SizeF DesenharEm(Graphics g)                    // usado pela prévia, sem janela
+    // Um único buffer de pixels por janela, reaproveitado em todos os quadros (antes: 2 imagens novas por quadro).
+    // O GDI+ desenha direto na memória do DIB que o UpdateLayeredWindow mostra.
+    [StructLayout(LayoutKind.Sequential)] struct BMI { public int tam, w, h; public short planos, bits; public int comp, img, xp, yp, usadas, imp; }
+    [DllImport("gdi32")] static extern nint CreateDIBSection(nint dc, ref BMI bmi, uint uso, out nint bits, nint sec, uint off);
+    nint dc, dib; Bitmap tela;
+    Bitmap Tela(Size px)
     {
-        var t = Tamanho(); c.G = g; c.T = Tema.Atual; c.Escala = 1.5f;
+        if (tela != null && tela.Size == px) return tela;
+        Liberar();
+        var bmi = new BMI { tam = 40, w = px.Width, h = -px.Height, planos = 1, bits = 32 };
+        dc = W.CreateCompatibleDC(0); dib = CreateDIBSection(dc, ref bmi, 0, out var bits, 0, 0); W.SelectObject(dc, dib);
+        return tela = new Bitmap(px.Width, px.Height, px.Width * 4, PixelFormat.Format32bppPArgb, bits);
+    }
+    void Liberar() { tela?.Dispose(); tela = null; if (dc != 0) { W.DeleteDC(dc); W.DeleteObject(dib); dc = dib = 0; } }
+    protected override void OnHandleDestroyed(EventArgs e) { Liberar(); base.OnHandleDestroyed(e); }
+
+    [DllImport("gdi32")] static extern nint CreateRoundRectRgn(int x1, int y1, int x2, int y2, int w, int h);
+    [DllImport("user32")] static extern int SetWindowRgn(nint h, nint rgn, bool redesenhar);
+    protected virtual float RaioJanela => 0;                // > 0: recorta a janela (e o desfoque do vidro) nesse raio
+    public void Recortar(Size px)
+    {
+        int d = (int)(2 * RaioJanela * E);
+        SetWindowRgn(Handle, RaioJanela > 0 && Tema.Atual.Vidro > 0 ? CreateRoundRectRgn(0, 0, px.Width + 1, px.Height + 1, d, d) : 0, true);
+    }
+
+    public SizeF DesenharEm(Graphics g, PointF? mouse = null)   // usado pela prévia, sem janela
+    {
+        var t = Tamanho(); c.G = g; c.T = Tema.Atual; c.Escala = 1.5f; c.Mouse = mouse ?? new(-1e4f, -1e4f);
         Desenhar(new RectangleF(0, 0, t.Width, t.Height)); c.G = null; return t;
     }
 
@@ -351,6 +401,17 @@ static class Previa
             gr.Clear(Color.FromArgb(70, 80, 110)); gr.SmoothingMode = SmoothingMode.AntiAlias; gr.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; gr.ScaleTransform(1.5f, 1.5f);
             j.DesenharEm(gr); b.Save(saida); return;
         }
+        if (args.Length > 0 && args[0] == "dock")                                      // o dock inteiro: parado e com o mouse em x = args[1]
+        {
+            using var d = new Doca(); foreach (var w in Cfg.D.Widgets.Select(Widget.Achar).Where(w => w != null)) try { w.Tick(); } catch { }
+            using var b = new Bitmap(1800, 330, PixelFormat.Format32bppPArgb); using var gr = Graphics.FromImage(b);
+            using (var f = new LinearGradientBrush(new Rectangle(0, 0, 1800, 330), Color.FromArgb(40, 70, 120), Color.FromArgb(150, 90, 60), 0f)) gr.FillRectangle(f, 0, 0, 1800, 330);
+            gr.SmoothingMode = SmoothingMode.AntiAlias; gr.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; gr.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            gr.ScaleTransform(1.5f, 1.5f); gr.TranslateTransform(20, 15); d.DesenharEm(gr);
+            var m = new PointF(args.Length > 1 ? float.Parse(args[1]) : 150, 34);
+            using (var tmp = new Bitmap(8, 8)) using (var gt = Graphics.FromImage(tmp)) for (int i = 0; i < 14; i++) d.DesenharEm(gt, m);   // deixa a animação assentar
+            gr.TranslateTransform(0, 100); d.DesenharEm(gr, m); b.Save(saida); return;
+        }
         var ws = args.Length > 0 ? args.Select(Widget.Achar).Where(w => w != null).ToList() : Widget.Todos;
         for (int i = 0; i < 4; i++) { foreach (var w in ws) try { w.Tick(); } catch { } Thread.Sleep(1200); }
         var T = Tema.Atual; float e = 1.5f;
@@ -365,6 +426,7 @@ static class Previa
         {
             c.Texto($"{w.Id} — {w.Nome} ({w.Categoria})", new RectangleF(20, y, larg - 40, 18), 12, Color.White, P.Semi, Al.Ini); y += 22;
             var dock = new RectangleF(20, y, w.Largura + 12, 56); c.Ret(dock, T.Fundo, 18);
+            if (w.Cartao) c.Cartao(new RectangleF(26, y + 6, w.Largura, 44));
             try { w.Desenhar(c, new RectangleF(26, y + 6, w.Largura, 44)); } catch (Exception ex) { c.Texto(ex.Message, dock, 10, Ctx.Vermelho); }
             if (w.Painel != SizeF.Empty)
             {

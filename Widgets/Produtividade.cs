@@ -13,31 +13,19 @@ static class ProdUtil
 {
     public static readonly CultureInfo BR = CultureInfo.GetCultureInfo("pt-BR");
     public static readonly bool Previa = Environment.GetCommandLineArgs().Contains("--previa");   // na prévia não grava arquivos
-    public static string Dur(double s) => s >= 3600 ? $"{(int)(s / 3600)}h {(int)(s % 3600 / 60):00}m" : s >= 60 ? $"{(int)(s / 60)} min" : s > 0 ? $"{(int)s} s" : "0 min";
-    public static string Hms(TimeSpan t) { t = TimeSpan.FromSeconds(Math.Ceiling(Math.Max(0, t.TotalSeconds))); return t.ToString(t.TotalHours >= 1 ? @"h\:mm\:ss" : @"mm\:ss"); }
+    public static string Dur(double s) => s >= 3600 ? $"{(int)(s / 3600)}h {(int)(s % 3600 / 60)}m" : s >= 60 ? $"{(int)(s / 60)} min" : s > 0 ? $"{(int)s} s" : "0 min";
+    public static string Hms(TimeSpan t) { t = TimeSpan.FromSeconds(Math.Ceiling(Math.Max(0, t.TotalSeconds))); return t.ToString(t.TotalHours >= 1 ? @"h\:mm\:ss" : @"m\:ss"); }
     public static string Maiuscula(string s) => string.IsNullOrEmpty(s) ? s : char.ToUpper(s[0]) + s[1..];
     public static void Som() { try { SystemSounds.Exclamation.Play(); } catch { } }
 
-    // Duas linhas do tile: valor principal e rótulo.
-    public static void Linhas(Ctx c, RectangleF r, float x, string a, string b, float dir = 0, float tam = 15.5f)
+    // Tile no estilo lumabar: rótulo pequeno colorido em cima (+ extra cinza) e número grande embaixo.
+    public static void Topo(Ctx c, RectangleF r, float x, string rot, Color? cor, string valor, float dir = 0, string extra = null)
     {
-        c.Texto(a, new RectangleF(x, r.Y + 4, r.Right - x - dir, 22), tam, null, P.Semi, Al.Ini);
-        c.Texto(b, new RectangleF(x, r.Y + 25, r.Right - x - dir, 15), 11, c.T.Texto2, h: Al.Ini);
-    }
-    // Anel de progresso à esquerda do tile com um ícone; com dica vira botão.
-    public static bool BotaoAnel(Ctx c, RectangleF r, float frac, Color cor, string glifo, string dica, Color? corIcone = null)
-    {
-        var a = new RectangleF(r.X + 4, r.Y + 5, 34, 34);
-        bool k = dica != null && c.Botao(a, dica, 17);
-        c.Anel(a, frac, cor, 3); c.Icone(glifo, a, 12, corIcone);
-        return k;
-    }
-    // Botãozinho à direita do tile.
-    public static bool BotaoMini(Ctx c, RectangleF r, string glifo, string dica)
-    {
-        var q = new RectangleF(r.Right - 25, r.Y + 10, 24, 24);
-        bool k = c.Botao(q, dica, 12); c.Icone(glifo, q, 11, c.T.Texto2);
-        return k;
+        float w = r.Right - x - dir, tam = 20;
+        c.Texto(rot, new RectangleF(x, r.Y + 5, w, 14), 11.5f, cor ?? c.T.Texto2, P.Semi, Al.Ini);
+        if (extra != null) { float d = c.Medir(rot, 11.5f, P.Semi).Width + 4; c.Texto(extra, new RectangleF(x + d, r.Y + 5, w - d, 14), 11.5f, c.T.Texto2, h: Al.Ini); }
+        while (tam > 13 && c.Medir(valor, tam, P.Negrito).Width > w) tam--;              // encolhe em vez de cortar
+        c.Texto(valor, new RectangleF(x, r.Y + 18, w, 23), tam, null, P.Negrito, Al.Ini);
     }
     // Botão redondo dos cards (cheio quando tem cor).
     public static bool Redondo(Ctx c, RectangleF q, string glifo, string dica, Color? cor = null)
@@ -88,7 +76,7 @@ class Pomodoro : Widget
     public override string Nome => "Pomodoro";
     public override string Categoria => Cat.Produtividade;
     public override string Descricao => "Rodadas de foco de 25 min com pausas, no dock.";
-    public override float Largura => 130;
+    public override float Largura => 142;
     public override SizeF Painel => new(300, 318);
     public override string Dica => $"Pomodoro · {Hoje.Count} rodada(s) de foco hoje";
 
@@ -122,10 +110,12 @@ class Pomodoro : Widget
 
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        if (Alerta && DateTime.Now.Second % 2 == 0) c.Ret(r, Color.FromArgb(80, cores[fase]), 12);
-        if (ProdUtil.BotaoAnel(c, r, Frac, cores[fase], rodando ? "\uE769" : "\uE768", rodando ? "Pausar" : "Iniciar")) Alternar();
-        ProdUtil.Linhas(c, r, r.X + 45, ProdUtil.Hms(Resta), fases[fase], 24);
-        if (ProdUtil.BotaoMini(c, r, "\uE893", fase == 0 ? "Pular para a pausa" : "Pular para o foco")) Pular();
+        var cor = cores[fase]; RectangleF play = new(r.Right - 36, r.Y + 8, 28, 28), pular = new(play.X - 28, r.Y + 10, 24, 24);
+        if (Alerta && DateTime.Now.Second % 2 == 0) c.Ret(r, Color.FromArgb(80, cor), 12);
+        if (Frac < 1 || Alerta) c.Borda(RectangleF.Inflate(r, -1, -1), cor, 11, 2);   // borda colorida com a rodada em andamento
+        ProdUtil.Topo(c, r, r.X + 11, fases[fase], cor, ProdUtil.Hms(Resta), r.Right - pular.X + 2, fase == 0 ? $"{ciclo % 4 + 1}/4" : null);
+        if (ProdUtil.Redondo(c, pular, "\uF8AD", fase == 0 ? "Pular para a pausa" : "Pular para o foco")) Pular();
+        if (ProdUtil.Redondo(c, play, rodando ? "\uF8AE" : "\uF5B0", rodando ? "Pausar" : "Iniciar", cor)) Alternar();
     }
 
     public override void DesenharPainel(Ctx c, RectangleF r)
@@ -139,8 +129,8 @@ class Pomodoro : Widget
         c.Texto(rodando ? fases[fase] : "Pausado", new RectangleF(a.X, a.Y + 92, a.Width, 18), 12, c.T.Texto2);
         float y = a.Bottom + 14, cx = r.X + r.Width / 2;
         if (ProdUtil.Redondo(c, new RectangleF(cx - 82, y + 6, 36, 36), "\uE72C", "Recomeçar")) Ir(fase);
-        if (ProdUtil.Redondo(c, new RectangleF(cx - 24, y, 48, 48), rodando ? "\uE769" : "\uE768", rodando ? "Pausar" : "Iniciar", cor)) Alternar();
-        if (ProdUtil.Redondo(c, new RectangleF(cx + 46, y + 6, 36, 36), "\uE893", "Pular")) Pular();
+        if (ProdUtil.Redondo(c, new RectangleF(cx - 24, y, 48, 48), rodando ? "\uF8AE" : "\uF5B0", rodando ? "Pausar" : "Iniciar", cor)) Alternar();
+        if (ProdUtil.Redondo(c, new RectangleF(cx + 46, y + 6, 36, 36), "\uF8AD", "Pular")) Pular();
         var h = Hoje;
         c.Texto(h.Count == 0 ? "Nenhuma rodada de foco hoje" : $"Hoje: {h.Count} rodada{(h.Count > 1 ? "s" : "")} · {ProdUtil.Dur(h.Count * 1500)} de foco",
             new RectangleF(r.X, r.Bottom - 38, r.Width, 18), 12.5f, null, P.Semi);
@@ -155,8 +145,9 @@ class TimerRegressivo : Widget
     public override string Nome => "Timer";
     public override string Categoria => Cat.Produtividade;
     public override string Descricao => "Contagem regressiva com um clique, com alarme.";
-    public override float Largura => 120;
+    public override float Largura => 136;
     public override SizeF Painel => new(300, 214);
+    public override string Dica => rodando ? "Timer · acaba às " + fim.ToString("HH:mm") : Pausado ? "Timer · pausado" : "Timer";
 
     static readonly int[] atalhos = [1, 3, 5, 10, 15, 25, 30, 60];
     int dur; bool rodando; DateTime fim, alarme; TimeSpan resta;                     // resta > 0 = pausado
@@ -165,7 +156,7 @@ class TimerRegressivo : Widget
     TimeSpan Resta => rodando ? fim - DateTime.Now : Pausado ? resta : TimeSpan.FromSeconds(Dur);
     bool Alarme => alarme > DateTime.Now;
     float Frac => rodando || Pausado ? (float)(Resta.TotalSeconds / Dur) : 1;
-    string Tempo => Alarme ? "00:00" : ProdUtil.Hms(Resta);
+    string Tempo => Alarme ? "0:00" : ProdUtil.Hms(Resta);
 
     void Iniciar(int s) { dur = s; Por("dur", s); fim = DateTime.Now.AddSeconds(s); rodando = true; resta = default; alarme = default; }
     void Alternar()
@@ -190,21 +181,23 @@ class TimerRegressivo : Widget
 
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        if (Alarme && DateTime.Now.Second % 2 == 0) c.Ret(r, Color.FromArgb(80, Ctx.Laranja), 12);
-        if (ProdUtil.BotaoAnel(c, r, Frac, Ctx.Laranja, Alarme ? "\uEA8F" : rodando ? "\uE769" : "\uE768", Alarme ? "Parar alarme" : rodando ? "Pausar" : "Iniciar")) Alternar();
-        ProdUtil.Linhas(c, r, r.X + 45, Tempo, Alarme ? "Acabou!" : rodando ? "até " + fim.ToString("HH:mm") : Pausado ? "Pausado" : "Timer");
+        var play = new RectangleF(r.Right - 36, r.Y + 8, 28, 28);
+        if (Alarme && DateTime.Now.Second % 2 == 0) c.Ret(r, Color.FromArgb(80, Ctx.Azul), 12);
+        if (rodando || Pausado || Alarme) c.Borda(RectangleF.Inflate(r, -1, -1), Ctx.Azul, 11, 2);
+        ProdUtil.Topo(c, r, r.X + 11, Alarme ? "Acabou!" : "Timer", Ctx.Azul, Tempo, r.Right - play.X + 2);
+        if (ProdUtil.Redondo(c, play, Alarme ? "\uEA8F" : rodando ? "\uF8AE" : "\uF5B0", Alarme ? "Parar alarme" : rodando ? "Pausar" : "Iniciar", Ctx.Azul)) Alternar();
     }
 
     public override void DesenharPainel(Ctx c, RectangleF r)
     {
-        c.Texto(Tempo, new RectangleF(r.X, r.Y, r.Width, 50), 42, Alarme ? Ctx.Laranja : null, P.Leve);
-        c.Barra(new RectangleF(r.X + 50, r.Y + 56, r.Width - 100, 4), rodando || Pausado ? Frac : 0, Ctx.Laranja);
+        c.Texto(Tempo, new RectangleF(r.X, r.Y, r.Width, 50), 42, Alarme ? Ctx.Azul : null, P.Leve);
+        c.Barra(new RectangleF(r.X + 50, r.Y + 56, r.Width - 100, 4), rodando || Pausado ? Frac : 0, Ctx.Azul);
         float w = (r.Width - 18) / 4;
         for (int i = 0; i < 8; i++)
-            if (ProdUtil.Chip(c, new RectangleF(r.X + i % 4 * (w + 6), r.Y + 74 + i / 4 * 40, w, 34), atalhos[i] + " min", Dur == atalhos[i] * 60, Ctx.Laranja)) Iniciar(atalhos[i] * 60);
+            if (ProdUtil.Chip(c, new RectangleF(r.X + i % 4 * (w + 6), r.Y + 74 + i / 4 * 40, w, 34), atalhos[i] + " min", Dur == atalhos[i] * 60, Ctx.Azul)) Iniciar(atalhos[i] * 60);
         float y = r.Bottom - 52, cx = r.X + r.Width / 2;
         if (ProdUtil.Chip(c, new RectangleF(cx - 104, y + 9, 58, 34), "−1 min")) Somar(-60);
-        if (ProdUtil.Redondo(c, new RectangleF(cx - 26, y, 52, 52), Alarme ? "\uEA8F" : rodando ? "\uE769" : "\uE768", Alarme ? "Parar alarme" : rodando ? "Pausar" : "Iniciar", Ctx.Laranja)) Alternar();
+        if (ProdUtil.Redondo(c, new RectangleF(cx - 26, y, 52, 52), Alarme ? "\uEA8F" : rodando ? "\uF8AE" : "\uF5B0", Alarme ? "Parar alarme" : rodando ? "Pausar" : "Iniciar", Ctx.Azul)) Alternar();
         if (ProdUtil.Chip(c, new RectangleF(cx + 46, y + 9, 58, 34), "+1 min")) Somar(60);
         if ((rodando || Pausado || Alarme) && ProdUtil.Redondo(c, new RectangleF(r.Right - 34, y + 9, 34, 34), "\uE71A", "Parar")) { rodando = false; resta = default; alarme = default; }
     }
@@ -217,21 +210,21 @@ class Cronometro : Widget
     public override string Nome => "Cronômetro";
     public override string Categoria => Cat.Produtividade;
     public override string Descricao => "Inicie, pause e marque voltas pelo dock.";
-    public override float Largura => 140;
+    public override float Largura => 148;
     public override SizeF Painel => new(300, 320);
 
     readonly Stopwatch sw = new(); readonly List<TimeSpan> voltas = [];             // tempo total ao marcar cada volta
     float rol;
-    static string Fmt(TimeSpan t, bool cs = false) => t.ToString(t.TotalHours >= 1 ? @"h\:mm\:ss" : @"mm\:ss") + (cs ? "," + (t.Milliseconds / 10).ToString("00") : "");
+    static string Fmt(TimeSpan t, bool cs = false) => t.ToString(t.TotalHours >= 1 ? @"h\:mm\:ss" : @"m\:ss") + (cs ? "," + (t.Milliseconds / 10).ToString("00") : "");
     void Alternar() { if (sw.IsRunning) sw.Stop(); else sw.Start(); }
     void Volta() { if (sw.IsRunning) voltas.Add(sw.Elapsed); else { sw.Reset(); voltas.Clear(); rol = 0; } }   // parado: zera
 
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        var t = sw.Elapsed;
-        if (ProdUtil.BotaoAnel(c, r, (float)(t.TotalSeconds % 60 / 60), Ctx.Ciano, sw.IsRunning ? "\uE769" : "\uE768", sw.IsRunning ? "Pausar" : "Iniciar")) Alternar();
-        ProdUtil.Linhas(c, r, r.X + 45, Fmt(t), sw.IsRunning ? $"Volta {voltas.Count + 1}" : t > TimeSpan.Zero ? "Pausado" : "Cronômetro", 26);
-        if (t > TimeSpan.Zero && ProdUtil.BotaoMini(c, r, sw.IsRunning ? "\uE7C1" : "\uE72C", sw.IsRunning ? "Marcar volta" : "Zerar")) Volta();
+        var t = sw.Elapsed; bool z = t > TimeSpan.Zero; RectangleF play = new(r.Right - 36, r.Y + 8, 28, 28), volta = new(play.X - 28, r.Y + 10, 24, 24);
+        ProdUtil.Topo(c, r, r.X + 11, voltas.Count > 0 ? $"Volta {voltas.Count + 1}" : "Cronômetro", Ctx.Laranja, Fmt(t), r.Right - (z ? volta.X : play.X) + 2);
+        if (z && ProdUtil.Redondo(c, volta, sw.IsRunning ? "\uE7C1" : "\uE72C", sw.IsRunning ? "Marcar volta" : "Zerar")) Volta();   // volta ou zerar
+        if (ProdUtil.Redondo(c, play, sw.IsRunning ? "\uF8AE" : "\uF5B0", sw.IsRunning ? "Pausar" : "Iniciar", Ctx.Laranja)) Alternar();
     }
 
     public override void DesenharPainel(Ctx c, RectangleF r)
@@ -241,7 +234,7 @@ class Cronometro : Widget
         c.Texto(Fmt(t, true), new RectangleF(r.X, r.Y, r.Width, 52), 42, null, P.Leve);
         float cx = r.X + r.Width / 2, y = r.Y + 62;
         if (ProdUtil.Redondo(c, new RectangleF(cx - 66, y, 52, 52), sw.IsRunning ? "\uE7C1" : "\uE72C", sw.IsRunning ? "Marcar volta" : "Zerar")) Volta();
-        if (ProdUtil.Redondo(c, new RectangleF(cx + 14, y, 52, 52), sw.IsRunning ? "\uE769" : "\uE768", sw.IsRunning ? "Pausar" : "Iniciar", sw.IsRunning ? Ctx.Laranja : Ctx.Verde)) Alternar();
+        if (ProdUtil.Redondo(c, new RectangleF(cx + 14, y, 52, 52), sw.IsRunning ? "\uF8AE" : "\uF5B0", sw.IsRunning ? "Pausar" : "Iniciar", Ctx.Laranja)) Alternar();
         // voltas: parciais (a última é a volta em andamento); a mais rápida em verde e a mais lenta em vermelho
         var parc = voltas.Select((v, i) => v - (i > 0 ? voltas[i - 1] : TimeSpan.Zero)).ToList();
         TimeSpan min = voltas.Count > 1 ? parc.Min() : TimeSpan.Zero, max = voltas.Count > 1 ? parc.Max() : TimeSpan.Zero;
@@ -268,8 +261,9 @@ class Tarefas : Widget
     public override string Nome => "Tarefas";
     public override string Categoria => Cat.Produtividade;
     public override string Descricao => "Sua próxima tarefa; marque como feita no dock.";
-    public override float Largura => 180;
+    public override float Largura => 200;
     public override SizeF Painel => new(320, 330);
+    public override string Dica => L.Count == 0 ? "Tarefas" : $"Tarefas · {L.Count(t => t.F)} de {L.Count} feitas";
 
     List<ProdTarefa> l; float rol;
     List<ProdTarefa> L => l ??= Ler("lista", new List<ProdTarefa>());
@@ -278,11 +272,13 @@ class Tarefas : Widget
     public override void Desenhar(Ctx c, RectangleF r)
     {
         var prox = L.Find(t => !t.F); int feitas = L.Count(t => t.F);
-        var a = new RectangleF(r.X + 4, r.Y + 5, 34, 34);
-        string glifo = L.Count == 0 ? "\uE710" : "\uE73E";
-        Color? cor = prox == null ? L.Count > 0 ? Ctx.Verde : c.T.Texto2 : c.Sobre(a) ? Ctx.Verde : c.T.Texto2;
-        if (ProdUtil.BotaoAnel(c, r, L.Count == 0 ? 0 : (float)feitas / L.Count, Ctx.Verde, glifo, prox != null ? "Marcar como feita" : null, cor)) { prox.F = true; Salvar(); }
-        ProdUtil.Linhas(c, r, r.X + 45, prox?.T ?? (L.Count > 0 ? "Tudo feito!" : "Sem tarefas"), L.Count == 0 ? "Clique para adicionar" : $"{feitas} de {L.Count} feitas", 0, 13.5f);
+        RectangleF a = new(r.X + 7, r.Y + 7, 30, 30), chk = new(a.Right + 7, r.Y + 12, 20, 20);
+        c.Anel(a, L.Count == 0 ? 0 : (float)feitas / L.Count, prox == null && L.Count > 0 ? Ctx.Verde : Ctx.Azul, 3);   // anel: feitas; número: abertas
+        c.Texto((L.Count - feitas).ToString(), a, 13, null, P.Negrito);
+        bool s = prox != null && c.Sobre(chk);
+        if (prox != null && c.Botao(chk, "Marcar como feita", 10)) { prox.F = true; Salvar(); }
+        c.Icone(prox != null && !s ? "\uECCA" : L.Count > 0 ? "\uEC61" : "\uE710", chk, L.Count > 0 ? 17 : 13, s || prox == null && L.Count > 0 ? Ctx.Verde : c.T.Texto2);
+        c.Texto(prox?.T ?? (L.Count > 0 ? "Tudo feito!" : "Adicionar tarefa"), new RectangleF(chk.Right + 7, r.Y, r.Right - chk.Right - 15, r.Height), 12, prox == null ? c.T.Texto2 : null, P.Semi, Al.Ini);
     }
 
     public override void DesenharPainel(Ctx c, RectangleF r)
@@ -322,7 +318,7 @@ class Notas : Widget
     public override string Nome => "Notas";
     public override string Categoria => Cat.Produtividade;
     public override string Descricao => "Sua nota mais recente; um clique para editar.";
-    public override float Largura => 170;
+    public override float Largura => 196;
     public override SizeF Painel => new(320, 330);
 
     List<ProdNota> l; ProdNota edit; bool abrir; float rol;
@@ -331,11 +327,19 @@ class Notas : Widget
     static string Quando(DateTime d) => d.Date == DateTime.Today ? "hoje, " + d.ToString("HH:mm") : d.Date == DateTime.Today.AddDays(-1) ? "ontem, " + d.ToString("HH:mm") : d.ToString("dd 'de' MMM", ProdUtil.BR);
     void Editar(Ctx c, ProdNota n) { edit = n; if (c.J != null) { c.J.Foco = "nota"; c.J.Buffer = n?.T ?? ""; } }
 
+    // Título até o primeiro ". " ou ": " e o resto como prévia; sem resto, a data.
+    static (string, string) Partes(ProdNota n) { var m = Regex.Match(n.T, @"[.:!?]\s+"); return m.Success && m.Index > 0 && m.Index + m.Length < n.T.Length ? (n.T[..m.Index], n.T[(m.Index + m.Length)..]) : (n.T, Quando(n.D)); }
+
     public override void Desenhar(Ctx c, RectangleF r)
     {
         if (c.Clique is PointF p && c.BotaoClique == MouseButtons.Left && r.Contains(p)) abrir = true;   // o card abre já editando
-        c.Icone("\uE70B", new RectangleF(r.X + 4, r.Y + 5, 34, 34), 18, Ctx.Amarelo);
-        ProdUtil.Linhas(c, r, r.X + 45, L.Count > 0 ? L[0].T : "Nova nota", L.Count > 0 ? Quando(L[0].D) : "Clique para escrever", 0, 13.5f);
+        RectangleF ic = new(r.X + 6, r.Y + 6, 32, 32), ed = new(r.Right - 34, r.Y + 9, 26, 26);
+        c.IconeApp(ic, Ctx.Amarelo, "\uE70B");
+        c.Circulo(ed, Color.FromArgb(c.Sobre(ed) ? 44 : 24, c.T.Texto)); c.Icone("\uE70F", ed, 11);
+        var (tit, prev) = L.Count > 0 ? Partes(L[0]) : ("Nova nota", "Sem notas ainda");
+        float x = ic.Right + 8, w = ed.X - x - 4;
+        c.Texto(tit, new RectangleF(x, r.Y + 5, w, 18), 13, null, P.Negrito, Al.Ini);
+        c.Texto(prev, new RectangleF(x, r.Y + 23, w, 15), 11, c.T.Texto2, h: Al.Ini);
     }
 
     public override void DesenharPainel(Ctx c, RectangleF r)
@@ -465,7 +469,7 @@ class TempoTela : Widget
     public override string Nome => "Tempo de tela";
     public override string Categoria => Cat.Produtividade;
     public override string Descricao => "Seu tempo no PC hoje, hora a hora e por app.";
-    public override float Largura => 150;
+    public override float Largura => 180;
     public override SizeF Painel => new(340, 340);
 
     int aba, dia = -1; float rol;                                                    // aba 0 = hoje, 1 = semana; dia escolhido na semana
@@ -474,8 +478,9 @@ class TempoTela : Widget
     public override void Desenhar(Ctx c, RectangleF r)
     {
         var h = ProdTela.Horas(DateTime.Today);
-        ProdUtil.Linhas(c, r, r.X + 8, ProdTela.D == null ? "—" : ProdUtil.Dur(h.Sum()), "Hoje", 72);
-        ProdUtil.Barras(c, new RectangleF(r.Right - 70, r.Y + 8, 66, 28), h, 3600, DateTime.Now.Hour);
+        c.Icone("\uF182", new RectangleF(r.X + 6, r.Y + 7, 30, 30), 24, Ctx.Azul);
+        ProdUtil.Topo(c, r, r.X + 42, "Tempo de tela", null, ProdTela.D == null ? "—" : ProdUtil.Dur(h.Sum()), 62);
+        ProdUtil.Barras(c, new RectangleF(r.Right - 58, r.Y + 13, 50, 20), h, 3600, DateTime.Now.Hour);
     }
 
     public override void DesenharPainel(Ctx c, RectangleF r)
@@ -524,17 +529,24 @@ class LinhaDoDia : Widget
     public override string Nome => "Linha do dia";
     public override string Categoria => Cat.Produtividade;
     public override string Descricao => "Seu dia numa linha: apps por tipo, focos e o sol.";
-    public override float Largura => 220;
+    public override float Largura => 236;
     public override SizeF Painel => new(380, 262);
     public override void Tick() => ProdTela.Contar();
-    public override void Desenhar(Ctx c, RectangleF r) => Linha(c, new RectangleF(r.X + 8, r.Y + 4, r.Width - 16, 23), false);
+    public override void Desenhar(Ctx c, RectangleF r)
+    {
+        var h = DateTime.Today; int n = Pomodoro.Hoje.Count; string ro = $"{n} rodada{(n == 1 ? "" : "s")}";
+        c.Texto(ProdUtil.Maiuscula(h.ToString("ddd", ProdUtil.BR).TrimEnd('.')) + " " + h.Day + " " + h.ToString("MMM", ProdUtil.BR).TrimEnd('.'), new RectangleF(r.X + 10, r.Y + 3, 90, 15), 11.5f, null, P.Negrito, Al.Ini);
+        c.Texto(ro, new RectangleF(r.X, r.Y + 3, r.Width - 10, 15), 10.5f, Ctx.Vermelho, h: Al.Fim);   // "6h 5m no PC · 4 rodadas"
+        c.Texto($"{ProdUtil.Dur(ProdTela.Horas(h).Sum())} no PC ·", new RectangleF(r.X + 100, r.Y + 3, r.Width - 113 - c.Medir(ro, 10.5f).Width, 15), 10.5f, c.T.Texto2, h: Al.Fim);
+        Linha(c, new RectangleF(r.X + 10, r.Y + 22, r.Width - 20, 13), false);
+    }
 
     public override void DesenharPainel(Ctx c, RectangleF r)
     {
         var t = ProdTela.PorTipo(DateTime.Today); int focos = Pomodoro.Hoje.Count; double total = 0;
         foreach (var s in t) total += s;
         c.Texto("Linha do dia", new RectangleF(r.X, r.Y, 200, 24), 16, null, P.Semi, Al.Ini);
-        c.Texto($"{ProdUtil.Dur(total)} no PC · {focos} foco{(focos == 1 ? "" : "s")}", new RectangleF(r.X, r.Y, r.Width, 24), 12, c.T.Texto2, h: Al.Fim);
+        c.Texto($"{ProdUtil.Dur(total)} no PC · {focos} rodada{(focos == 1 ? "" : "s")}", new RectangleF(r.X, r.Y, r.Width, 24), 12, c.T.Texto2, h: Al.Fim);
         Linha(c, new RectangleF(r.X, r.Y + 58, r.Width, 86), true);
         for (int k = 0; k < 7; k++)                                                     // legenda: tipos + foco
         {
@@ -553,21 +565,21 @@ class LinhaDoDia : Widget
         if (TimeSpan.TryParse(Cfg.Ler("clima.nascer", ""), out var na) && TimeSpan.TryParse(Cfg.Ler("clima.por", ""), out var po))
         {
             var noite = Color.FromArgb(18, c.T.Texto);
-            c.Ret(RectangleF.FromLTRB(g.X, g.Y, X(na.TotalHours), g.Bottom), noite, 3);
-            c.Ret(RectangleF.FromLTRB(X(po.TotalHours), g.Y, g.Right, g.Bottom), noite, 3);
+            if (grande) c.Ret(RectangleF.FromLTRB(g.X, g.Y, X(na.TotalHours), g.Bottom), noite, 3);
+            if (grande) c.Ret(RectangleF.FromLTRB(X(po.TotalHours), g.Y, g.Right, g.Bottom), noite, 3);
             foreach (var s in new[] { na, po })
             {
                 float x = X(s.TotalHours);
-                if (!grande) { c.Circulo(new RectangleF(x - 2.5f, g.Y - 2.5f, 5, 5), Ctx.Amarelo); continue; }
+                if (!grande) { c.Circulo(new RectangleF(x - 2, g.Y - 6, 4, 4), Ctx.Amarelo); continue; }
                 c.Ret(new RectangleF(x - 0.5f, g.Y - 6, 1, g.Height + 6), Color.FromArgb(120, Ctx.Amarelo));
                 c.Icone(s == na ? "\uE706" : "\uE708", new RectangleF(x - 22, g.Y - 24, 18, 16), 12, Ctx.Amarelo);
                 c.Texto(s.ToString(@"hh\:mm"), new RectangleF(x - 2, g.Y - 24, 40, 16), 11, c.T.Texto2, h: Al.Ini);
             }
         }
-        var t = ProdTela.PorTipo(DateTime.Today); float w = g.Width / 24, bw = w * 0.72f;
+        var t = ProdTela.PorTipo(DateTime.Today); float w = g.Width / 24, bw = w * 0.8f;
         for (int h = 0; h < 24; h++)
         {
-            float x = g.X + h * w + w * 0.14f, y = g.Bottom;
+            float x = g.X + h * w + w * 0.1f, y = g.Bottom;
             c.Ret(new RectangleF(x, g.Bottom - 1.5f, bw, 1.5f), Color.FromArgb(50, c.T.Texto));
             for (int k = 0; k < 6; k++)
             {
@@ -575,15 +587,15 @@ class LinhaDoDia : Widget
                 c.Ret(new RectangleF(x, y - a, bw, a), ProdTela.Cores[k]); y -= a;
             }
         }
-        float lane = g.Bottom + (grande ? 5 : 2), lh = grande ? 5 : 3;
+        float lane = g.Bottom + (grande ? 5 : 2), lh = grande ? 5 : 2.5f, agora = X(DateTime.Now.TimeOfDay.TotalHours);
         foreach (var f in Pomodoro.Hoje)
         {
             float x1 = X(f.TimeOfDay.TotalHours - 25 / 60.0), x2 = X(f.TimeOfDay.TotalHours);
             c.Ret(new RectangleF(x1, lane, Math.Max(3, x2 - x1), lh), Ctx.Vermelho, lh / 2);
         }
-        c.Ret(new RectangleF(X(DateTime.Now.TimeOfDay.TotalHours) - 0.75f, g.Y - 2, 1.5f, g.Height + lh + 6), c.T.Destaque);
-        int passo = grande ? 3 : 6;
-        for (int h = passo; h < 24; h += passo) c.Texto(grande ? h + "h" : h.ToString(), new RectangleF(X(h) - 15, lane + lh + 1, 30, 12), grande ? 10.5f : 9, c.T.Texto2);
+        c.Ret(new RectangleF(agora - 0.75f, g.Y - 3, 1.5f, g.Height + lh + 5), c.T.Destaque);      // hora atual com bolinha embaixo
+        c.Circulo(new RectangleF(agora - 2.25f, lane + lh, 4.5f, 4.5f), c.T.Destaque);
+        if (grande) for (int h = 3; h < 24; h += 3) c.Texto(h + "h", new RectangleF(X(h) - 15, lane + lh + 3, 30, 12), 10.5f, c.T.Texto2);
     }
 }
 
@@ -594,7 +606,7 @@ class Calendario : Widget
     public override string Nome => "Calendário";
     public override string Categoria => Cat.Produtividade;
     public override string Descricao => "A data de hoje; abra para ver o mês.";
-    public override float Largura => 116;
+    public override float Largura => 168;
     public override SizeF Painel => new(294, 296);
     public override string Dica => ProdUtil.Maiuscula(DateTime.Today.ToString("D", ProdUtil.BR));
     DateTime mes;
@@ -603,14 +615,14 @@ class Calendario : Widget
     public override void Desenhar(Ctx c, RectangleF r)
     {
         if (c.Clique is PointF p && r.Contains(p)) mes = MesAtual;                      // o card abre no mês atual
-        var h = DateTime.Today; var q = new RectangleF(r.X + 5, r.Y + 5, 32, 34);
-        var st = c.G.Save(); using (var cam = Ctx.Caminho(q, 7)) c.G.SetClip(cam, CombineMode.Intersect);
-        c.Ret(q, Color.White); c.Ret(q with { Height = 11 }, Ctx.Vermelho);
-        c.G.Restore(st);
-        c.Borda(q, Color.FromArgb(30, 0, 0, 0), 7);
-        c.Texto(h.ToString("MMM", ProdUtil.BR).TrimEnd('.').ToUpper(), q with { Height = 11 }, 7.5f, Color.White, P.Semi);
-        c.Texto(h.Day.ToString(), new RectangleF(q.X, q.Y + 11, q.Width, 23), 15, Color.FromArgb(28, 28, 30), P.Semi);
-        ProdUtil.Linhas(c, r, r.X + 45, ProdUtil.Maiuscula(h.ToString("dddd", ProdUtil.BR).Replace("-feira", "")), ProdUtil.Maiuscula(h.ToString("MMMM", ProdUtil.BR)));
+        var h = DateTime.Today; var q = new RectangleF(r.X + 6, r.Y + 5, 34, 34);    // folhinha: dia da semana e dia
+        c.Ret(q, Color.FromArgb(22, c.T.Texto), 9);
+        c.Texto(h.ToString("ddd", ProdUtil.BR).TrimEnd('.').ToUpper(), new RectangleF(q.X, q.Y + 3, q.Width, 11), 8.5f, Ctx.Vermelho, P.Semi);
+        c.Texto(h.Day.ToString(), new RectangleF(q.X, q.Y + 13, q.Width, 20), 17);
+        float x = q.Right + 8, w = r.Right - x - 8; var ic = new RectangleF(x, r.Y + 9, 14, 14);
+        c.IconeApp(ic, Ctx.Azul, "\uE787");
+        c.Texto(ProdUtil.Maiuscula(h.ToString("MMMM", ProdUtil.BR)), new RectangleF(ic.Right + 5, r.Y + 5, w - 19, 21), 13.5f, null, P.Negrito, Al.Ini);
+        c.Texto(ProdUtil.Maiuscula(h.ToString("dddd", ProdUtil.BR)) + ", " + h.Year, new RectangleF(x, r.Y + 25, w, 15), 11, c.T.Texto2, h: Al.Ini);
     }
 
     public override void DesenharPainel(Ctx c, RectangleF r)
@@ -644,8 +656,9 @@ class Moeda : Widget
     public override string Nome => "Moeda";
     public override string Categoria => Cat.Produtividade;
     public override string Descricao => "Converte moedas com a cotação do dia.";
-    public override float Largura => 150;
+    public override float Largura => 160;
     public override SizeF Painel => new(300, 232);
+    public override string Dica => Pronto ? $"1 {de} = {Num(taxa)} {para} · cotação de {Data}" : "Buscando cotação…";
 
     static readonly string[] lista = ["USD", "BRL", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "CNY", "MXN"];
     static readonly string[] nomes = ["Dólar americano", "Real", "Euro", "Libra esterlina", "Iene", "Franco suíço", "Dólar canadense", "Dólar australiano", "Yuan", "Peso mexicano"];
@@ -680,7 +693,14 @@ class Moeda : Widget
     public override void Desenhar(Ctx c, RectangleF r)
     {
         Carregar();
-        ProdUtil.Linhas(c, r, r.X + 8, Pronto ? $"1 {de} = {Num(taxa)} {para}" : $"{de} → {para}", Pronto ? "Cotação de " + Data : "Buscando cotação…", 0, 14);
+        RectangleF p1 = new(r.Right - 48, r.Y + 4, 40, 13), troca = new(p1.X, r.Y + 17, 40, 10), p2 = new(p1.X, r.Y + 27, 40, 13);
+        foreach (var (q, m) in new[] { (p1, de), (p2, para) }) { c.Ret(q, Color.FromArgb(26, c.T.Texto), 6.5f); c.Texto(m, q, 10, null, P.Semi); }
+        if (c.Botao(troca, "Inverter", 5)) { (de, para) = (para, de); Por("de", de); Por("para", para); }
+        c.Icone("\uE8CB", troca, 9, c.T.Texto2);
+        bool num = double.TryParse(valor, NumberStyles.Number, ProdUtil.BR, out double x);
+        float w = p1.X - r.X - 14;
+        c.Texto(valor, new RectangleF(r.X + 10, r.Y + 4, w, 16), 13.5f, c.T.Texto2, P.Semi, Al.Ini);
+        c.Texto(Pronto && num ? Num(x * taxa) : "—", new RectangleF(r.X + 10, r.Y + 19, w, 22), 19, null, P.Negrito, Al.Ini);
     }
 
     // Botão de moeda: clique avança na lista, clique direito volta.
@@ -720,7 +740,7 @@ class WhatsApp : Widget
     public override string Nome => "WhatsApp";
     public override string Categoria => Cat.Produtividade;
     public override string Descricao => "Mensagens não lidas e quem escreveu por último.";
-    public override float Largura => 160;
+    public override float Largura => 128;
     public override string Dica => "Abrir o WhatsApp";
 
     string app, quem; int qtd = -1; long prox; bool lendo;                           // qtd: -1 lendo, -2 não encontrado
@@ -734,7 +754,7 @@ class WhatsApp : Widget
 
     public override void Tick()
     {
-        if (lendo || Environment.TickCount64 < prox) return;
+        if (lendo || Environment.TickCount64 < prox || ProdUtil.Previa) return;    // a prévia não lê as suas conversas
         lendo = true; prox = Environment.TickCount64 + 10_000;
         Task.Run(() => { try { Ler(); } catch { } lendo = false; });
     }
@@ -763,15 +783,10 @@ class WhatsApp : Widget
 
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        var ic = new RectangleF(r.X + 6, r.Y + 7, 30, 30);
-        c.Circulo(ic, Ctx.Verde); c.Icone("\uE8BD", ic, 15, Color.White);
-        if (qtd > 0)
-        {
-            var b = new RectangleF(ic.Right - 11, ic.Y - 4, 17, 17);
-            c.Circulo(b, Ctx.Vermelho); c.Texto(qtd > 99 ? "99+" : qtd.ToString(), b, 9.5f, Color.White, P.Semi);
-        }
-        ProdUtil.Linhas(c, r, r.X + 45, qtd > 0 ? $"{qtd} mensage{(qtd > 1 ? "ns" : "m")}" : "WhatsApp",
-            qtd switch { -2 => "não encontrado", -1 => "—", 0 => "Sem mensagens novas", _ => "de " + quem });
+        var ic = new RectangleF(r.X + 5, r.Y + 5, 34, 34); float x = ic.Right + 9;
+        c.IconeApp(ic, Color.FromArgb(37, 211, 102), "\uE8BD");
+        c.Texto(qtd >= 0 ? qtd.ToString() : "—", new RectangleF(x, r.Y + 2, r.Right - x - 6, 25), 20, null, P.Negrito, Al.Ini);
+        c.Texto(qtd switch { -2 => "Não encontrado", -1 => "Lendo…", 0 => "Sem novas", _ => quem }, new RectangleF(x, r.Y + 25, r.Right - x - 6, 15), 11.5f, c.T.Texto2, h: Al.Ini);
     }
 
     public override void Acao() => W.Abrir(app != null ? "explorer.exe" : "whatsapp:", app != null ? @"shell:AppsFolder\" + app : null);

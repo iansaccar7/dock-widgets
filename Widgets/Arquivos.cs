@@ -37,7 +37,7 @@ class ArquivosRecentes : Widget
     public override string Nome => "Abertos recentemente";
     public override string Categoria => Cat.Apps;
     public override string Descricao => "Os apps e arquivos que você usou por último.";
-    public override float Largura => 116;
+    public override float Largura => 84;
     public override SizeF Painel => new(300, 324);
     public override string Dica => itens.Count == 0 ? Nome : string.Join("\n", itens.Take(3).Select(i => i.Nome));
 
@@ -64,10 +64,9 @@ class ArquivosRecentes : Widget
 
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        var l = itens;
-        if (l.Count == 0) { c.Icone("", r, 18, c.T.Texto2); return; }
-        int n = Math.Min(3, l.Count); float x = r.X + (r.Width - n * 34) / 2;
-        for (int i = 0; i < n; i++) c.Imagem(l[i].Ic, new RectangleF(x + i * 34 + 3, r.Y + 8, 28, 28), 0);
+        var l = itens;                                                          // relógio + os 2 últimos ícones
+        c.Icone("", l.Count == 0 ? r : new RectangleF(r.X + 4, r.Y, 22, r.Height), 13, c.T.Texto2);
+        for (int i = 0; i < Math.Min(2, l.Count); i++) c.Imagem(l[i].Ic, new RectangleF(r.X + 29 + i * 27, r.Y + 11, 22, 22), 0);
     }
 
     public override void DesenharPainel(Ctx c, RectangleF r)
@@ -99,15 +98,14 @@ class ArquivosPesquisa : Widget
     public override string Nome => "Pesquisa";
     public override string Categoria => Cat.Apps;
     public override string Descricao => "Pesquise na web ou abra uma pasta digitando o caminho.";
-    public override float Largura => 140;
+    public override float Largura => 164;
     public override SizeF Painel => new(340, 60);
     int painel;
 
-    public override void Desenhar(Ctx c, RectangleF r)
+    public override void Desenhar(Ctx c, RectangleF r)                         // o próprio card é o campo
     {
-        var q = RectangleF.Inflate(r, -2, -6); c.Ret(q, Color.FromArgb(22, c.T.Texto), 10);
-        c.Icone("", new RectangleF(q.X + 4, q.Y, 26, q.Height), 13, c.T.Texto2);
-        c.Texto("Pesquisar", new RectangleF(q.X + 32, q.Y, q.Width - 36, q.Height), 13, c.T.Texto2, h: Al.Ini);
+        c.Icone("", new RectangleF(r.X + 5, r.Y, 22, r.Height), 13.5f, c.T.Texto2);
+        c.Texto("Pesquisar ou abrir", new RectangleF(r.X + 29, r.Y, r.Width - 33, r.Height), 13, c.T.Texto2, h: Al.Ini);
     }
 
     public override void DesenharPainel(Ctx c, RectangleF r)
@@ -125,8 +123,10 @@ class ArquivosComandos : Widget
     public override string Nome => "Comandos";
     public override string Categoria => Cat.Apps;
     public override string Descricao => "Digite uma palavra para abrir um app ou fazer uma ação (bloquear, desligar…).";
-    public override float Largura => 44;
+    public override float Largura => 168;
     public override SizeF Painel => new(320, 44 + 7 * 32);
+    static readonly Font mono = new("Consolas", 13, GraphicsUnit.Pixel);
+    static readonly StringFormat meio = new() { LineAlignment = StringAlignment.Center };
 
     record Cmd(string Nome, string Lnk, string Glifo, Action Fazer);
     [DllImport("user32")] static extern bool LockWorkStation();
@@ -145,7 +145,11 @@ class ArquivosComandos : Widget
     List<Cmd> apps; string consulta = ""; int painel;
     readonly Dictionary<string, Bitmap> icones = new();
 
-    public override void Desenhar(Ctx c, RectangleF r) => c.Icone("", r, 17);
+    public override void Desenhar(Ctx c, RectangleF r)                         // campo largo: "›" verde + "comando" em fonte monoespaçada
+    {
+        c.Texto("›", new RectangleF(r.X + 8, r.Y, 10, r.Height - 2), 17, Ctx.Verde, P.Negrito);
+        using var b = new SolidBrush(c.T.Texto2); c.G.DrawString("comando", mono, b, new RectangleF(r.X + 21, r.Y, r.Width - 25, r.Height), meio);
+    }
 
     public override void DesenharPainel(Ctx c, RectangleF r)
     {

@@ -21,6 +21,7 @@ static class W
     [DllImport("user32")] public static extern bool IsWindow(nint h);
     [DllImport("user32")] public static extern bool IsWindowVisible(nint h);
     [DllImport("user32")] public static extern bool IsIconic(nint h);
+    [DllImport("user32")] public static extern bool IsZoomed(nint h);
     [DllImport("user32")] public static extern bool SetForegroundWindow(nint h);
     [DllImport("user32")] public static extern nint GetForegroundWindow();
     [DllImport("user32")] public static extern nint GetShellWindow();
@@ -58,6 +59,7 @@ static class W
     [DllImport("kernel32")] public static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
     [DllImport("kernel32")] public static extern bool GlobalMemoryStatusEx(ref MEMSTATUS m);
     [DllImport("shell32")] public static extern nint SHAppBarMessage(uint m, ref APPBARDATA d);
+    [DllImport("kernel32")] public static extern bool SetProcessWorkingSetSize(nint p, nint min, nint max);
 
     public static readonly int TaskbarCreated = RegisterWindowMessage("TaskbarCreated");
 

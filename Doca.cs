@@ -1,7 +1,7 @@
 class Doca : Camada
 {
     public static Doca Atual;
-    const float ALT = 56, PAD = 6, GAP = 6, MARGEM = 6;
+    const float ALT = 68, PAD = 12, GAP = 6, MARGEM = 8, RAIO = 24;           // mais alta, como o dock do Mac (widgets continuam com 44)
     const int WM_APPBAR = 0x0400 + 77;
     readonly List<(Widget w, RectangleF q)> layout = new();
     readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
@@ -24,17 +24,22 @@ class Doca : Camada
     }
 
     // aplica tema/tamanho/posição depois de mudar as configurações
-    public void Atualizar() { AplicarVidro(); Reservar(); Render(); }
+    public void Atualizar() { AplicarVidro(); Reservar(); Render(); Recortar(Size); }
+    protected override float RaioJanela => RAIO;                                   // o desfoque do vidro segue os cantos da barra
 
     protected override void Desenhar(RectangleF r)
     {
-        c.Ret(r, c.T.Fundo, 18); c.Borda(RectangleF.Inflate(r, -0.5f, -0.5f), c.T.Borda, 18);
+        c.Ret(r, c.T.Fundo, RAIO);
+        if (c.T.Vidro > 0)                                                            // brilho do vidro: claro em cima, some no meio
+            using (var p = Ctx.Caminho(r, RAIO)) using (var b = new System.Drawing.Drawing2D.LinearGradientBrush(r, Color.FromArgb(40, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90f)) c.G.FillPath(b, p);
+        c.Borda(RectangleF.Inflate(r, -0.5f, -0.5f), c.T.Borda, RAIO);
         layout.Clear(); float x = PAD;
         foreach (var w in Ativos()) { layout.Add((w, new RectangleF(x, PAD, w.Largura, ALT - 2 * PAD))); x += w.Largura + GAP; }
         string remover = null;                                                    // com o seletor aberto, o "−" tem prioridade
         if (Seletor.Aberto) foreach (var (w, q) in layout) if (c.Clicou(Selo(q))) remover = w.Id;
         foreach (var (w, q) in layout)
         {
+            if (w.Cartao) c.Cartao(q);                                                 // cada widget no seu card de vidro
             if (!w.RealceProprio && c.Sobre(q) && !arrastando) c.Ret(q, c.T.Hover, 12);
             try { w.Desenhar(c, q); } catch { }
             if (c.Sobre(q) && c.Dica == null) c.Dica = w.Dica;
@@ -101,7 +106,10 @@ class Doca : Camada
         base.OnLoad(e);
         me = Handle;
         tray = W.FindWindow("Shell_TrayWnd", null);
-        var d = Abd(tray); estadoOriginal = (int)W.SHAppBarMessage(4, ref d);   // ABM_GETSTATE
+        var d = Abd(tray);
+        // se a última sessão não devolveu a barra (ex.: PC desligado com o dock aberto), usa o estado guardado, não o atual
+        estadoOriginal = Cfg.Ler("barra.ativa", false) ? Cfg.Ler("barra.estado", 0) : (int)W.SHAppBarMessage(4, ref d);
+        Cfg.Por("barra.estado", estadoOriginal); Cfg.Por("barra.ativa", true); Cfg.Gravar();
         OcultarBarra();
         var s = Screen.PrimaryScreen.Bounds;
         Bandeja.Iniciar(new Rectangle(s.Left, Cfg.D.Topo ? s.Top : s.Bottom - AltReservada, s.Width, AltReservada));
@@ -134,7 +142,7 @@ class Doca : Camada
         var d = Abd(me); W.SHAppBarMessage(1, ref d);                           // ABM_REMOVE
         d = Abd(tray); d.lParam = estadoOriginal; W.SHAppBarMessage(10, ref d);
         W.ShowWindow(tray, 5);
-        Cfg.Gravar();
+        Cfg.Por("barra.ativa", false); Cfg.Gravar();
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e) { RestaurarBarra(); base.OnFormClosed(e); }
@@ -143,7 +151,8 @@ class Doca : Camada
     {
         if (m.Msg == WM_APPBAR && m.WParam == 1 || m.Msg == 0x7E) Reservar();   // ABN_POSCHANGED / mudança de resolução
         if (m.Msg == WM_APPBAR && m.WParam == 2) W.ShowWindow(Handle, m.LParam != 0 ? 0 : 4); // tela cheia: some e volta
-        if (m.Msg == W.TaskbarCreated && me != 0) OcultarBarra();                 // Explorer reiniciou
+        if (m.Msg == W.TaskbarCreated && me != 0 && !restaurado) OcultarBarra();  // Explorer reiniciou
+        if (m.Msg == 0x16 && m.WParam != 0) RestaurarBarra();                      // Windows desligando: devolve a barra antes
         base.WndProc(ref m);
     }
 
@@ -153,5 +162,9 @@ class Doca : Camada
         Bandeja.Manter();
         foreach (var w in Ativos()) try { w.Tick(); } catch { }
         Render(); Cfg.Gravar();
+        // a cada minuto parado (mouse fora e nada aberto), devolve ao Windows a memória que não está em uso
+        if (++segundos % 60 == 0 && c.Mouse.X < -1000 && Application.OpenForms.Count == 1)
+        { GC.Collect(); GC.WaitForPendingFinalizers(); W.SetProcessWorkingSetSize(-1, -1, -1); }
     }
+    int segundos;
 }

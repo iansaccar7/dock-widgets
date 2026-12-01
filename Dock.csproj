@@ -8,6 +8,11 @@
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <TieredPGO>false</TieredPGO>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- PC antigo: código já compilado (ReadyToRun) gasta menos RAM e CPU ao abrir.
+         dotnet publish -c Release -r win-x64   (ou win-x86 para Windows 32 bits) -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <SelfContained>false</SelfContained>
+    <PublishDir>bin\publicar\$(RuntimeIdentifier)\</PublishDir>
   </PropertyGroup>
   <ItemGroup>
     <!-- menos RAM: idioma pelo próprio Windows (sem ICU) e heap limitado a 32 MB, o que faz o GC limpar cedo -->

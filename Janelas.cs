@@ -37,7 +37,7 @@ class Seletor : Janela
         {
             float tw = c.Medir(k, 13).Width + 26; if (x + tw > r.Right - 24) { x = 24; y += 34; }
             var q = new RectangleF(x, y, tw, 28); bool sel = k == cat;
-            c.Ret(q, sel ? c.T.Destaque : c.T.Hover, 14); c.Texto(k, q, 13, sel ? Color.White : c.T.Texto);
+            c.Ret(q, sel ? c.T.Destaque : c.T.Hover, 14); c.Texto(k, q, 13, sel ? c.SobreDestaque : c.T.Texto);
             if (c.Clicou(q)) { cat = k; rolagem = 0; }
             x += tw + 6;
         }
@@ -79,6 +79,7 @@ class Seletor : Janela
         c.G.SetClip(q, CombineMode.Intersect);
         c.G.TranslateTransform(q.X + (q.Width - larg) / 2, q.Y + (q.Height - 56 * s) / 2); c.G.ScaleTransform(s, s);
         c.Ret(new RectangleF(0, 0, w.Largura + 12, 56), c.T.Fundo, 16);
+        if (w.Cartao) c.Cartao(new RectangleF(6, 6, w.Largura, 44));
         try { w.Desenhar(c, new RectangleF(6, 6, w.Largura, 44)); } catch { }
         c.G.Restore(st); (c.Mouse, c.Clique, c.Dica) = (m, k, d);
     }
@@ -137,7 +138,7 @@ class Ajustes : Janela
         {
             var q = new RectangleF(x + i * w, y, w, 28);
             if (i == sel) c.Ret(q, c.T.Destaque, 8);
-            c.Texto(ops[i], q, 13, i == sel ? Color.White : c.T.Texto);
+            c.Texto(ops[i], q, 13, i == sel ? c.SobreDestaque : c.T.Texto);
             if (c.Clicou(q) && i != sel) { mudar(i); Cfg.Salvar(); Doca.Atual.Render(); }
         }
         y += 48;
@@ -163,7 +164,7 @@ class MenuDock : Camada
         for (int i = 0; i < itens.Length; i++)
         {
             var q = new RectangleF(6, 6 + i * 36, r.Width - 12, 36); var a = itens[i].a;
-            if (c.Botao(q, null, 8)) { Fechar(); BeginInvoke(a); }
+            if (c.Botao(q, null, 8)) BeginInvoke(() => { Close(); a(); });   // fecha e age no mesmo passo (fechar antes descartava a ação)
             c.Icone(itens[i].ic, q with { Width = 36 }, 14);
             c.Texto(itens[i].t, new RectangleF(q.X + 38, q.Y, q.Width - 40, q.Height), 13.5f, h: Al.Ini);
         }

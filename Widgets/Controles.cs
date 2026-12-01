@@ -99,18 +99,24 @@ static unsafe class ControlesRT
 static class ControlesUi
 {
     public static Color Contraste(Color c) => c.GetBrightness() > 0.8f ? Color.FromArgb(28, 28, 30) : Color.White;
-    // tile de liga/desliga: quadradinho com ícone (aceso = ligado), rótulo e valor
-    public static void Alternavel(Ctx c, RectangleF r, string glifo, string rotulo, string valor, bool ligado)
+    // círculo com o ícone no meio do tile (estilo lumabar)
+    public static void Bola(Ctx c, RectangleF r, string glifo, Color? fundo = null, Color? cor = null, float d = 30)
     {
-        var q = new RectangleF(r.X + 5, r.Y + 6, 32, 32);
-        c.Ret(q, ligado ? c.T.Destaque : Color.FromArgb(24, c.T.Texto), 10);
-        c.Icone(glifo, q, 15, ligado ? Contraste(c.T.Destaque) : c.T.Texto);
-        c.Texto(rotulo, new RectangleF(q.Right + 8, r.Y + 6, r.Right - q.Right - 10, 15), 11.5f, c.T.Texto2, h: Al.Ini);
-        c.Texto(valor, new RectangleF(q.Right + 8, r.Y + 21, r.Right - q.Right - 10, 19), 14.5f, null, P.Semi, Al.Ini);
+        var q = new RectangleF(r.X + (r.Width - d) / 2, r.Y + (r.Height - d) / 2, d, d);
+        c.Circulo(q, fundo ?? Color.FromArgb(22, c.T.Texto)); c.Icone(glifo, q, d / 2, cor);
+    }
+    // barra grossa (brilho, volume): trilho arredondado e preenchimento com a ponta reta
+    public static void Barra(Ctx c, RectangleF b, float frac, Color cor)
+    {
+        float w = b.Width * Math.Clamp(frac, 0, 1), h = b.Height;
+        c.Ret(b, Color.FromArgb(40, c.T.Texto), h / 2);
+        if (w < 0.5f) return;
+        c.Ret(b with { Width = Math.Max(w, h) }, cor, h / 2);
+        if (w > h / 2 && w < b.Width - h / 2) c.Ret(new RectangleF(b.X + w - h / 2, b.Y, h / 2, h), cor);
     }
 }
 
-// Wi-Fi, Bluetooth, hotspot e modo avião como quatro botões (aceso = ligado). Clique direito abre a página das Configurações.
+// Wi-Fi e Bluetooth em pílulas (a seta abre o card), hotspot e modo avião redondos (azul = ligado). Clique direito abre as Configurações.
 class AtalhosRapidos : Widget
 {
     public override string Id => "atalhos";
@@ -118,9 +124,10 @@ class AtalhosRapidos : Widget
     public override string Categoria => Cat.Sistema;
     public override string Descricao => "Wi-Fi, Bluetooth, hotspot e modo avião num clique.";
     public override bool RealceProprio => true;
-    public override float Largura => 162;
-    static readonly (string g, string nome, string cfg)[] B = [("\uE701", "Wi-Fi", "ms-settings:network-wifi"), ("\uE702", "Bluetooth", "ms-settings:bluetooth"),
-        ("\uE88A", "Hotspot móvel", "ms-settings:network-mobilehotspot"), ("\uE709", "Modo avião", "ms-settings:network-airplanemode")];
+    public override float Largura => 200;
+    public override SizeF Painel => new(240, 160);
+    static readonly (string g, string nome, string cfg)[] B = [("", "Wi-Fi", "ms-settings:network-wifi"), ("", "Bluetooth", "ms-settings:bluetooth"),
+        ("", "Hotspot móvel", "ms-settings:network-mobilehotspot"), ("", "Modo avião", "ms-settings:network-airplanemode")];
     readonly int[] est = [-2, -2, -2, -2];                    // -2 carregando, -1 indisponível, 0 desligado, 1 ligado
     readonly object trava = new(); int n;
 
@@ -145,16 +152,39 @@ class AtalhosRapidos : Widget
         });
     }
 
+    static string Estado(int e) => e switch { 1 => "Ligado", 0 => "Desligado", -1 => "Indisponível", _ => "…" };
+
     public override void Desenhar(Ctx c, RectangleF r)
+    {
+        float x = r.X + 6;
+        for (int i = 0; i < 4; i++)
+        {
+            int e = est[i]; bool pilula = i < 2;
+            var q = new RectangleF(x, r.Y + 7, pilula ? 58 : 30, 30); x += q.Width + 4;
+            var bt = pilula ? q with { Width = 29 } : q;                       // metade esquerda liga/desliga; a seta (não consumida) abre o card
+            var cor = e == 1 ? c.T.Destaque : e == -1 ? Color.FromArgb(110, c.T.Texto2) : c.T.Texto;
+            c.Ret(q, e == 1 ? Color.FromArgb(50, c.T.Destaque) : Color.FromArgb(c.Sobre(q) ? 40 : 22, c.T.Texto), 15);
+            if (e == 1) c.Borda(q, c.T.Destaque, 15, 1.3f);
+            c.Icone(B[i].g, bt, 14, cor);
+            if (pilula) { c.Ret(new RectangleF(q.X + 29, q.Y + 9, 1, 12), Color.FromArgb(70, cor)); c.Icone("", q with { X = q.X + 29, Width = 29 }, 11, cor); }
+            if (c.Sobre(q)) c.Dica = c.Sobre(bt) ? B[i].nome + ": " + Estado(e).ToLower() + (e == -1 ? " (clique abre as Configurações)" : "") : "Mais de " + B[i].nome;
+            if (c.Clicou(q, MouseButtons.Right)) W.Abrir(B[i].cfg);
+            else if (c.Clicou(bt)) Alternar(i);
+        }
+    }
+
+    // card: uma linha por atalho (clique liga/desliga; a engrenagem abre as Configurações)
+    public override void DesenharPainel(Ctx c, RectangleF r)
     {
         for (int i = 0; i < 4; i++)
         {
-            var q = new RectangleF(r.X + 2 + i * 40, r.Y + 4, 36, 36); int e = est[i];
-            c.Ret(q, e == 1 ? c.T.Destaque : Color.FromArgb(c.Sobre(q) ? 46 : 24, c.T.Texto), 10);
-            c.Icone(B[i].g, q, 16, e == 1 ? ControlesUi.Contraste(c.T.Destaque) : e == -1 ? Color.FromArgb(110, c.T.Texto2) : c.T.Texto);
-            if (c.Sobre(q)) c.Dica = B[i].nome + (e == 1 ? ": ligado" : e == 0 ? ": desligado" : e == -1 ? ": indisponível (clique abre as Configurações)" : "");
-            if (c.Clicou(q, MouseButtons.Right)) W.Abrir(B[i].cfg);
-            else if (c.Clicou(q)) Alternar(i);
+            int e = est[i]; var l = new RectangleF(r.X, r.Y + i * 40, r.Width, 40); var g = new RectangleF(l.Right - 34, l.Y + 6, 28, 28);
+            if (c.Botao(g, "Abrir nas Configurações", 14)) W.Abrir(B[i].cfg);
+            if (c.Botao(l with { Width = l.Width - 38 }, null, 10)) Alternar(i);
+            ControlesUi.Bola(c, l with { Width = 38 }, B[i].g, e == 1 ? c.T.Destaque : null, e == 1 ? ControlesUi.Contraste(c.T.Destaque) : e == -1 ? c.T.Texto2 : null);
+            c.Texto(B[i].nome, new RectangleF(l.X + 44, l.Y + 4, l.Width - 82, 17), 13, null, P.Semi, Al.Ini);
+            c.Texto(Estado(e), new RectangleF(l.X + 44, l.Y + 21, l.Width - 82, 15), 11.5f, c.T.Texto2, h: Al.Ini);
+            c.Icone("", g, 13, c.T.Texto2);
         }
     }
 }
@@ -166,7 +196,7 @@ class BrilhoTela : Widget
     public override string Nome => "Brilho";
     public override string Categoria => Cat.Sistema;
     public override string Descricao => "Controle deslizante do brilho da tela; a roda do mouse também ajusta.";
-    public override float Largura => 100;
+    public override float Largura => 170;
     public override SizeF Painel => new(280, telas.Count == 0 ? 40 : 46 + 30 * telas.Count);
     public override string Dica => estado > 0 ? $"Brilho: {Media}% (role para ajustar)" : Nome;
 
@@ -253,11 +283,11 @@ class BrilhoTela : Widget
     public override void Desenhar(Ctx c, RectangleF r)
     {
         float d = c.Roda(r); if (d != 0) foreach (var t in telas) Mudar(t, t.Pct + (int)(d * 5));
-        c.Icone("\uE706", new RectangleF(r.X + 2, r.Y, 30, r.Height), 18, estado == -2 ? c.T.Texto2 : c.T.Texto);
-        if (estado == -2) { c.Texto("Sem suporte", new RectangleF(r.X + 32, r.Y, r.Width - 32, r.Height), 11, c.T.Texto2, h: Al.Ini); return; }
-        var tx = new RectangleF(r.X + 34, r.Y + 6, r.Width - 40, 21);
-        c.Texto(estado > 0 ? Media + "%" : "—", tx, 16, null, P.Semi, Al.Ini);
-        c.Barra(new RectangleF(tx.X, r.Y + 30, tx.Width, 4), Media / 100f);
+        var h = new RectangleF(r.X + 9, r.Y + 3, r.Width - 18, 18);                // "☀ Brilho" à esquerda, % à direita
+        c.Icone("", h with { Width = 14 }, 12.5f, c.T.Texto2);
+        c.Texto("Brilho", h with { X = h.X + 19 }, 12, null, P.Negrito, Al.Ini);
+        c.Texto(estado == -2 ? "sem suporte" : estado > 0 ? Media + "%" : "—", h, 12, c.T.Texto2, P.Semi, Al.Fim);
+        ControlesUi.Barra(c, new RectangleF(r.X + 9, r.Y + 22, r.Width - 18, 15), estado > 0 ? Media / 100f : 0, Color.White);
     }
 
     public override void DesenharPainel(Ctx c, RectangleF r)
@@ -289,13 +319,20 @@ class TemaClaroEscuro : Widget
     public override string Nome => "Tema claro/escuro";
     public override string Categoria => Cat.Sistema;
     public override string Descricao => "Alterna o Windows entre o tema claro e o escuro.";
-    public override float Largura => 104;
+    public override float Largura => 50;
     public override string Dica => escuro ? "Windows no tema escuro — clique para o claro" : "Windows no tema claro — clique para o escuro";
     const string K = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     bool escuro;
 
     public override void Tick() => escuro = Registry.GetValue(@"HKEY_CURRENT_USER\" + K, "AppsUseLightTheme", 1) is 0;
-    public override void Desenhar(Ctx c, RectangleF r) => ControlesUi.Alternavel(c, r, escuro ? "\uE708" : "\uE706", "Tema", escuro ? "Escuro" : "Claro", escuro);
+    public override void Desenhar(Ctx c, RectangleF r)                         // pílula sol/lua com a bolinha no tema atual
+    {
+        var p = new RectangleF(r.X + (r.Width - 40) / 2, r.Y + 11, 40, 22); var sol = p with { Width = 20 }; var lua = sol with { X = p.Right - 20 };
+        c.Ret(p, Color.FromArgb(22, c.T.Texto), 11);
+        c.Circulo(RectangleF.Inflate(escuro ? lua : sol, -1.5f, -1.5f), Color.FromArgb(60, c.T.Texto));
+        c.Icone("", sol, 11, escuro ? c.T.Texto2 : c.T.Texto);
+        c.Icone("", lua, 10.5f, escuro ? c.T.Texto : c.T.Texto2);
+    }
     public override void Acao()
     {
         escuro = !escuro; int v = escuro ? 0 : 1;
@@ -315,7 +352,7 @@ unsafe class NaoPerturbe : Widget
     public override string Nome => "Não perturbe";
     public override string Categoria => Cat.Sistema;
     public override string Descricao => "Silencia as notificações do Windows num clique.";
-    public override float Largura => 128;
+    public override float Largura => 44;
     public override string Dica => estado < 0 ? "Não perturbe (clique abre as Configurações)" : estado > 0 ? "Não perturbe ligado — clique para desligar" : "Não perturbe desligado — clique para ligar";
 
     [DllImport("ntdll")] static extern int NtQueryWnfStateData(ulong* nome, nint tipo, nint escopo, uint* carimbo, void* buf, uint* tam);
@@ -327,7 +364,8 @@ unsafe class NaoPerturbe : Widget
     static bool Gravar(uint v) { ulong n = WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED; return NtUpdateWnfStateData(&n, &v, 4, 0, 0, 0, 0) >= 0; }
 
     public override void Tick() => estado = Ler();
-    public override void Desenhar(Ctx c, RectangleF r) => ControlesUi.Alternavel(c, r, "\uE7ED", "Não perturbe", estado < 0 ? "—" : estado > 0 ? "Ligado" : "Desligado", estado > 0);
+    public override void Desenhar(Ctx c, RectangleF r) =>                      // lua no círculo; azul = ligado
+        ControlesUi.Bola(c, r, "", estado > 0 ? c.T.Destaque : null, estado > 0 ? ControlesUi.Contraste(c.T.Destaque) : c.T.Texto2);
     public override void Acao()
     {
         if (estado < 0 || !Gravar(estado > 0 ? 0u : 1u)) W.Abrir("ms-settings:notifications");
@@ -335,20 +373,20 @@ unsafe class NaoPerturbe : Widget
     }
 }
 
-// Tiles de um clique só com ícone.
+// Tiles quadrados de um clique: o ícone num círculo.
 abstract class ControlesBotao : Widget
 {
     protected abstract string Glifo { get; }
     public override string Categoria => Cat.Sistema;
     public override float Largura => 44;
-    public override void Desenhar(Ctx c, RectangleF r) => c.Icone(Glifo, r, 18);
+    public override void Desenhar(Ctx c, RectangleF r) => ControlesUi.Bola(c, r, Glifo);
 }
 class CentralNotificacoes : ControlesBotao
 {
     public override string Id => "notificacoes";
     public override string Nome => "Notificações";
     public override string Descricao => "Abre a Central de Notificações.";
-    protected override string Glifo => "\uEA8F";
+    protected override string Glifo => "";
     public override void Acao() => W.Tecla(0x5B, 0x4E);       // Win+N
 }
 class MostrarAreaTrabalho : ControlesBotao
@@ -356,7 +394,7 @@ class MostrarAreaTrabalho : ControlesBotao
     public override string Id => "area_de_trabalho";
     public override string Nome => "Mostrar área de trabalho";
     public override string Descricao => "Esconde todas as janelas e traz de volta.";
-    protected override string Glifo => "\uE7F4";
+    protected override string Glifo => "";
     public override void Acao() => W.Tecla(0x5B, 0x44);       // Win+D
 }
 class TecladoVirtual : ControlesBotao
@@ -364,16 +402,30 @@ class TecladoVirtual : ControlesBotao
     public override string Id => "teclado";
     public override string Nome => "Teclado";
     public override string Descricao => "Abre o teclado virtual.";
-    protected override string Glifo => "\uE765";
+    protected override string Glifo => "";
     public override void Acao() => W.Abrir("osk.exe");
 }
-class CapturaTela : ControlesBotao
+// Três círculos coloridos: tela inteira (Win+PrtScn), região (Ferramenta de Captura) e janela ativa (Alt+PrtScn).
+class CapturaTela : Widget
 {
     public override string Id => "captura";
     public override string Nome => "Captura de tela";
+    public override string Categoria => Cat.Sistema;
     public override string Descricao => "Captura a tela, uma janela ou uma região.";
-    protected override string Glifo => "\uE924";
-    public override void Acao() => W.Abrir("ms-screenclip:");
+    public override float Largura => 106;
+    public override bool RealceProprio => true;
+    static readonly (string g, Color cor, string dica)[] B = [("", Ctx.Azul, "Tela inteira (como Win+PrtScn)"), ("", Ctx.Verde, "Região (Ferramenta de Captura)"),
+        ("", Ctx.Roxo, "Janela ativa (como Alt+PrtScn)")];
+    public override void Desenhar(Ctx c, RectangleF r)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            var q = new RectangleF(r.X + 8 + i * 32, r.Y + 9, 26, 26);
+            c.Circulo(q, Color.FromArgb(c.Sobre(q) ? 90 : 55, B[i].cor)); c.Icone(B[i].g, q, 13, B[i].cor);
+            if (c.Sobre(q)) c.Dica = B[i].dica;
+            if (c.Clicou(q)) { if (i == 1) W.Abrir("ms-screenclip:"); else W.Tecla(i == 0 ? (byte)0x5B : (byte)0x12, 0x2C); }
+        }
+    }
 }
 
 // Layout de teclado da janela em primeiro plano; o clique troca para o próximo.
@@ -383,22 +435,18 @@ class IdiomaTeclado : Widget
     public override string Nome => "Idioma";
     public override string Categoria => Cat.Sistema;
     public override string Descricao => "O layout do teclado atual; o clique troca para o próximo.";
-    public override float Largura => 48;
+    public override float Largura => 44;
     public override string Dica => nome == "" ? Nome : nome + " — clique para trocar";
-    int lang; string sigla = "—", regiao = "", nome = "";
+    int lang; string sigla = "—", nome = "";
 
     public override void Tick()
     {
         int l = (int)(W.GetKeyboardLayout(W.GetWindowThreadProcessId(W.GetForegroundWindow(), out _)) & 0xFFFF);
         if (l == lang || l == 0) return;
         lang = l;
-        try { var ci = CultureInfo.GetCultureInfo(l); sigla = ci.TwoLetterISOLanguageName.ToUpperInvariant(); regiao = ci.Name.Contains('-') ? ci.Name[(ci.Name.LastIndexOf('-') + 1)..] : ""; nome = ci.DisplayName; }
-        catch { sigla = l.ToString("X4"); regiao = nome = ""; }
+        try { var ci = CultureInfo.GetCultureInfo(l); sigla = ci.ThreeLetterISOLanguageName.ToUpperInvariant(); nome = ci.DisplayName; }   // "POR", "ENG"
+        catch { sigla = l.ToString("X4"); nome = ""; }
     }
-    public override void Desenhar(Ctx c, RectangleF r)
-    {
-        c.Texto(sigla, new RectangleF(r.X, r.Y + 5, r.Width, 20), 16, null, P.Semi);
-        c.Texto(regiao, new RectangleF(r.X, r.Y + 25, r.Width, 14), 11, c.T.Texto2);
-    }
+    public override void Desenhar(Ctx c, RectangleF r) => c.Texto(sigla, r, 13.5f, null, P.Negrito);
     public override void Acao() { W.PostMessage(W.GetForegroundWindow(), 0x50, 0, 1); lang = 0; }   // WM_INPUTLANGCHANGEREQUEST, HKL_NEXT
 }

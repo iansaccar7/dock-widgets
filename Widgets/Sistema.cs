@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
@@ -8,32 +9,46 @@ using System.Runtime.InteropServices;
 static class SistemaUtil
 {
     static readonly string[] unid = ["B", "KB", "MB", "GB", "TB"];
+    public static readonly Color Cinza = Color.FromArgb(142, 142, 147);
     public static string Bytes(double b)
     {
         int i = 0; while (b >= 1000 && i < 4) { b /= 1024; i++; }
         return (i > 0 && b < 10 ? b.ToString("0.0") : b.ToString("0")) + " " + unid[i];
     }
     public static string Pct(float f) => f < 0 || float.IsNaN(f) ? "—" : $"{f * 100:0}%";
-    public static Color Carga(float f) => f < 0.6f ? Ctx.Verde : f < 0.85f ? Ctx.Laranja : Ctx.Vermelho;
+    public static RectangleF Quadrado(RectangleF r, float lado) => new(r.X + (r.Width - lado) / 2, r.Y + (r.Height - lado) / 2, lado, lado);
 
-    // valor grande com rótulo embaixo (padrão dos tiles)
-    public static void Valor(Ctx c, RectangleF r, string valor, string rotulo, float tam = 16)
+    // tile quadrado: anel com ícone em cima e o número no centro (cpu, ram)
+    public static void Anel(Ctx c, RectangleF r, float f, Color cor, string glifo)
     {
-        c.Texto(valor, new RectangleF(r.X, r.Y + 3, r.Width, 22), tam, null, P.Semi, Al.Ini);
-        c.Texto(rotulo, new RectangleF(r.X, r.Y + 24, r.Width, 17), 11.5f, c.T.Texto2, h: Al.Ini);   // altura ≥ linha, senão o "…" some
+        var a = Quadrado(r, 35);
+        c.Anel(a, Math.Max(0, f), f >= 0.85f ? Ctx.Vermelho : cor, 2.6f);
+        if (glifo != null) c.Icone(glifo, new RectangleF(a.X, a.Y + 6, a.Width, 10), 8.5f, c.T.Texto);
+        else                                                                       // pente de memória: placa com os dentes embaixo
+        {
+            float x = a.X + a.Width / 2 - 5.5f, y = a.Y + 8.5f;
+            c.Ret(new RectangleF(x, y, 11, 4.2f), c.T.Texto, 0.8f);
+            for (int i = 0; i < 5; i++) c.Ret(new RectangleF(x + 0.9f + i * 2.1f, y + 4.6f, 1.1f, 1.6f), c.T.Texto);
+        }
+        c.Texto(f < 0 ? "—" : $"{f * 100:0}", new RectangleF(a.X, a.Y + 15, a.Width, 16), 11, null, P.Negrito);
     }
-    // anel de carga com ícone no meio, valor e rótulo ao lado (cpu, ram)
-    public static void Anel(Ctx c, RectangleF r, float f, string glifo, string rotulo)
+    // número em negrito centralizado, com um raio antes quando carrega (baterias)
+    public static void Num(Ctx c, RectangleF r, string s, float tam, Color? cor = null, bool raio = false)
     {
-        var a = new RectangleF(r.X + 4, r.Y + 5, 34, 34);
-        c.Anel(a, f, Carga(f), 3.5f);
-        c.Icone(glifo, a, 14, c.T.Texto2);
-        Valor(c, new RectangleF(a.Right + 8, r.Y, r.Right - a.Right - 8, r.Height), Pct(f), rotulo);
+        float w = c.Medir(s, tam, P.Negrito).Width, wr = raio ? tam * 0.75f : 0, x = r.X + (r.Width - w - wr) / 2;
+        if (raio)                                                                  // raio cheio desenhado à mão
+        {
+            float h = tam * 0.85f, y = r.Y + (r.Height - h) / 2, u = h * 0.62f;
+            using var b = new SolidBrush(cor ?? c.T.Texto);
+            c.G.FillPolygon(b, new PointF[] { new(x + u * 0.62f, y), new(x, y + h * 0.58f), new(x + u * 0.42f, y + h * 0.58f), new(x + u * 0.3f, y + h),
+                new(x + u, y + h * 0.4f), new(x + u * 0.56f, y + h * 0.4f) });
+        }
+        c.Texto(s, new RectangleF(x + wr, r.Y, w + 4, r.Height), tam, cor, P.Negrito, Al.Ini);
     }
-    public static void Arco(Ctx c, RectangleF r, float ini, float varre, Color cor, float esp)
+    public static void Arco(Ctx c, RectangleF r, float ini, float varre, Color cor, float esp, bool redondo = true)
     {
         if (varre < 0.5f) return;
-        using var p = new Pen(cor, esp) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using var p = new Pen(cor, esp) { StartCap = redondo ? LineCap.Round : LineCap.Flat, EndCap = redondo ? LineCap.Round : LineCap.Flat };
         c.G.DrawArc(p, r, ini, varre);
     }
     public static void Titulo(Ctx c, RectangleF r, string t, string v = null, Color? cor = null)
@@ -41,15 +56,17 @@ static class SistemaUtil
         c.Texto(t, new RectangleF(r.X, r.Y, r.Width, 22), 15, null, P.Semi, Al.Ini);
         c.Texto(v, new RectangleF(r.X, r.Y, r.Width, 22), 15, cor, P.Semi, Al.Fim);
     }
-    // três primeiros, compactos (topcpu, topram)
+    // três linhas: quadradinho com a cor do app, nome e valor (topcpu, topram)
     public static void Top(Ctx c, RectangleF r, (string nome, double v)[] l, Func<double, string> fmt)
     {
-        if (l.Length == 0) { c.Texto("Medindo…", r, 11.5f, c.T.Texto2); return; }
+        if (l.Length == 0) { c.Texto("Medindo…", r, 10, c.T.Texto2); return; }
         for (int i = 0; i < Math.Min(3, l.Length); i++)
         {
-            var q = new RectangleF(r.X + 8, r.Y + 1.5f + i * 13, r.Width - 16, 15);
-            c.Texto(l[i].nome, q with { Width = q.Width - 48 }, 11, null, h: Al.Ini);
-            c.Texto(fmt(l[i].v), q, 11, c.T.Texto2, P.Semi, Al.Fim);
+            var q = new RectangleF(r.X + 9, r.Y + 3 + i * 12.3f, r.Width - 18, 14);   // caixa ≥ linha, senão o "…" some
+            c.Ret(new RectangleF(q.X, q.Y + 3, 8, 8), SistemaProcessos.Cor(l[i].nome), 2);
+            string v = fmt(l[i].v); float wv = c.Medir(v, 9.5f, P.Negrito).Width;
+            c.Texto(l[i].nome, new RectangleF(q.X + 13, q.Y, q.Width - 17 - wv, q.Height), 9.5f, null, P.Semi, Al.Ini);
+            c.Texto(v, q, 9.5f, null, P.Negrito, Al.Fim);
         }
     }
     // cinco primeiros no card
@@ -60,7 +77,8 @@ static class SistemaUtil
         for (int i = 0; i < l.Length; i++)
         {
             var q = new RectangleF(r.X, r.Y + 20 + i * 22, r.Width, 22);
-            c.Texto(l[i].nome, q with { Width = q.Width - 76 }, 13, null, h: Al.Ini);
+            c.Ret(new RectangleF(q.X, q.Y + 6, 10, 10), SistemaProcessos.Cor(l[i].nome), 2.5f);
+            c.Texto(l[i].nome, new RectangleF(q.X + 18, q.Y, q.Width - 94, q.Height), 13, null, h: Al.Ini);
             c.Texto(fmt(l[i].v), q, 13, null, P.Semi, Al.Fim);
         }
     }
@@ -104,9 +122,12 @@ static unsafe class SistemaProcessos
     record struct Proc(long Criado, long Tempo, string Nome);
     static Dictionary<long, Proc> procs = new(), novos = new();
     static readonly Dictionary<string, string> nomes = new(StringComparer.OrdinalIgnoreCase);
+    static readonly ConcurrentDictionary<string, Color> cores = new();
     static readonly Dictionary<string, (double cpu, long ram)> soma = new();
     static long antes, quando; static int ocupado;
     [DllImport("ntdll")] static extern int NtQuerySystemInformation(int classe, nint buf, int tam, out int precisa);
+
+    public static Color Cor(string nome) => cores.TryGetValue(nome, out var c) ? c : SistemaUtil.Cinza;
 
     public static void Atualizar()
     {
@@ -157,8 +178,31 @@ static unsafe class SistemaProcessos
     {
         if (nomes.TryGetValue(exe, out var n)) return n;
         if (!exe.Contains('.')) return nomes[exe] = null;
-        try { var c = W.Caminho((uint)pid); if (c == "") c = Path.Combine(Environment.SystemDirectory, exe); if (File.Exists(c)) n = FileVersionInfo.GetVersionInfo(c).FileDescription?.Trim(); } catch { }
-        return nomes[exe] = string.IsNullOrEmpty(n) ? Path.GetFileNameWithoutExtension(exe) : n;
+        string c = "";
+        try { c = W.Caminho((uint)pid); if (c == "") c = Path.Combine(Environment.SystemDirectory, exe); if (File.Exists(c)) n = FileVersionInfo.GetVersionInfo(c).FileDescription?.Trim(); } catch { }
+        n = string.IsNullOrEmpty(n) ? Path.GetFileNameWithoutExtension(exe) : n;
+        if (!cores.ContainsKey(n)) cores[n] = CorDoIcone(c);
+        return nomes[exe] = n;
+    }
+
+    // Cor que mais aparece no ícone do exe (agrupada por matiz), para o quadradinho do app.
+    static Color CorDoIcone(string arq)
+    {
+        try
+        {
+            using var ic = Icon.ExtractAssociatedIcon(arq); using var b = ic.ToBitmap();
+            var s = new double[12, 4];
+            for (int y = 0; y < b.Height; y++) for (int x = 0; x < b.Width; x++)
+            {
+                var p = b.GetPixel(x, y); float lum = p.GetBrightness();
+                if (p.A < 200 || p.GetSaturation() < 0.35f || lum < 0.2f || lum > 0.85f) continue;
+                int k = (int)(p.GetHue() / 30) % 12; s[k, 0] += p.R; s[k, 1] += p.G; s[k, 2] += p.B; s[k, 3]++;
+            }
+            int m = 0; for (int k = 1; k < 12; k++) if (s[k, 3] > s[m, 3]) m = k;
+            if (s[m, 3] >= 12) return Color.FromArgb((int)(s[m, 0] / s[m, 3]), (int)(s[m, 1] / s[m, 3]), (int)(s[m, 2] / s[m, 3]));
+        }
+        catch { }
+        return SistemaUtil.Cinza;
     }
 }
 
@@ -173,12 +217,11 @@ static class SistemaBateria
         Tem = (s.BatteryChargeStatus & BatteryChargeStatus.NoSystemBattery) == 0;
         Carregando = Tem && (s.BatteryChargeStatus & BatteryChargeStatus.Charging) != 0;
         Tomada = s.PowerLineStatus == PowerLineStatus.Online;
-        Nivel = Math.Clamp(s.BatteryLifePercent, 0, 1); Restante = s.BatteryLifeRemaining;
-    }
+        Nivel = Math.Clamp(s.BatteryLifePercent, 0, 1); Restante = s.BatteryLifeRemaining;    }
     public static string Pct => Tem ? $"{Nivel * 100:0}%" : "—";
+    public static string Num => Tem ? $"{Nivel * 100:0}" : "—";
     public static string Estado => !Tem ? "Sem bateria" : Carregando ? "Carregando" : Tomada ? "Na tomada"
         : Restante >= 3600 ? $"{Restante / 3600} h {Restante / 60 % 60:00} min" : Restante > 0 ? $"{Restante / 60} min" : "Na bateria";
-    public static string Rodape => Tem ? "Bateria" : Tomada ? "Na tomada" : "";
     public static Color Cor => !Tem ? Color.Gray : Carregando || Nivel > 0.4f ? Ctx.Verde : Nivel > 0.2f ? Ctx.Laranja : Ctx.Vermelho;
 }
 
@@ -189,8 +232,9 @@ class CargaCpu : Widget
     public override string Id => "cpu";
     public override string Nome => "CPU";
     public override string Categoria => Cat.Sistema;
-    public override string Descricao => "Carga do processador num anel que muda de cor.";
-    public override float Largura => 90;
+    public override string Descricao => "Carga do processador num anel, com o número no meio.";
+    public override float Largura => 44;
+    public override string Dica => $"Processador: {SistemaUtil.Pct(SistemaCarga.Cpu)}";
     public override SizeF Painel => new(300, 286);
     readonly List<float> hist = new();
 
@@ -200,16 +244,16 @@ class CargaCpu : Widget
         if (SistemaCarga.Cpu < 0) return;
         hist.Add(SistemaCarga.Cpu * 100); if (hist.Count > 60) hist.RemoveAt(0);
     }
-    public override void Desenhar(Ctx c, RectangleF r) => SistemaUtil.Anel(c, r, SistemaCarga.Cpu, "\uE950", "CPU");
+    public override void Desenhar(Ctx c, RectangleF r) => SistemaUtil.Anel(c, r, SistemaCarga.Cpu, Ctx.Ciano, "");
     public override void DesenharPainel(Ctx c, RectangleF r)
     {
         float v = SistemaCarga.Cpu;
-        SistemaUtil.Titulo(c, r, "Processador", SistemaUtil.Pct(v), SistemaUtil.Carga(v));
+        SistemaUtil.Titulo(c, r, "Processador", SistemaUtil.Pct(v));
         var g = new RectangleF(r.X, r.Y + 30, r.Width, 72); c.Card(g);
         c.Texto("Último minuto", new RectangleF(g.X + 10, g.Y + 6, 120, 14), 11, c.T.Texto2, h: Al.Ini);
-        c.Grafico(new RectangleF(g.X + 8, g.Y + 24, g.Width - 16, g.Height - 30), hist, SistemaUtil.Carga(v), true, 0, 100);
+        c.Grafico(new RectangleF(g.X + 8, g.Y + 24, g.Width - 16, g.Height - 30), hist, Ctx.Ciano, true, 0, 100);
         SistemaUtil.Lista(c, new RectangleF(r.X, r.Y + 114, r.Width, 130), "Apps que mais usam CPU", SistemaProcessos.Cpu, x => $"{x:0.0}%");
-        if (SistemaUtil.Botao(c, new RectangleF(r.X, r.Bottom - 34, r.Width, 34), "\uE9D9", "Gerenciador de Tarefas")) W.Abrir("taskmgr");
+        if (SistemaUtil.Botao(c, new RectangleF(r.X, r.Bottom - 34, r.Width, 34), "", "Gerenciador de Tarefas")) W.Abrir("taskmgr");
     }
 }
 
@@ -219,17 +263,18 @@ class MemoriaRam : Widget
     public override string Nome => "RAM";
     public override string Categoria => Cat.Sistema;
     public override string Descricao => "Memória em uso num anel; o card mostra os apps que mais usam.";
-    public override float Largura => 90;
+    public override float Largura => 44;
+    public override string Dica => $"Memória: {SistemaUtil.Pct(SistemaCarga.Ram)}";
     public override SizeF Painel => new(300, 210);
     public override void Tick() { SistemaCarga.Atualizar(); SistemaProcessos.Atualizar(); }
-    public override void Desenhar(Ctx c, RectangleF r) => SistemaUtil.Anel(c, r, SistemaCarga.Ram, "\uE964", "RAM");
+    public override void Desenhar(Ctx c, RectangleF r) => SistemaUtil.Anel(c, r, SistemaCarga.Ram, Ctx.Azul, null);
     public override void DesenharPainel(Ctx c, RectangleF r)
     {
         float v = SistemaCarga.Ram;
-        SistemaUtil.Titulo(c, r, "Memória", SistemaUtil.Pct(v), SistemaUtil.Carga(v));
+        SistemaUtil.Titulo(c, r, "Memória", SistemaUtil.Pct(v));
         c.Texto(v < 0 ? "—" : $"{SistemaUtil.Bytes(SistemaCarga.Usado)} de {SistemaUtil.Bytes(SistemaCarga.Total)} em uso",
             new RectangleF(r.X, r.Y + 30, r.Width, 18), 12.5f, c.T.Texto2, h: Al.Ini);
-        c.Barra(new RectangleF(r.X, r.Y + 54, r.Width, 8), v, SistemaUtil.Carga(v));
+        c.Barra(new RectangleF(r.X, r.Y + 54, r.Width, 8), v, v >= 0.85f ? Ctx.Vermelho : Ctx.Azul);
         SistemaUtil.Lista(c, new RectangleF(r.X, r.Y + 78, r.Width, 130), "Apps que mais usam memória", SistemaProcessos.Ram, x => SistemaUtil.Bytes(x));
     }
 }
@@ -240,7 +285,7 @@ class TopCpu : Widget
     public override string Nome => "Top CPU";
     public override string Categoria => Cat.Sistema;
     public override string Descricao => "Os três apps que mais usam o processador agora.";
-    public override float Largura => 150;
+    public override float Largura => 140;
     public override string Dica => "Abrir o Gerenciador de Tarefas";
     public override void Tick() => SistemaProcessos.Atualizar();
     public override void Desenhar(Ctx c, RectangleF r) => SistemaUtil.Top(c, r, SistemaProcessos.Cpu, x => $"{x:0.0}%");
@@ -253,7 +298,7 @@ class TopRam : Widget
     public override string Nome => "Top RAM";
     public override string Categoria => Cat.Sistema;
     public override string Descricao => "Os três apps que mais usam memória, somados como no Gerenciador de Tarefas.";
-    public override float Largura => 150;
+    public override float Largura => 140;
     public override string Dica => "Abrir o Gerenciador de Tarefas";
     public override void Tick() => SistemaProcessos.Atualizar();
     public override void Desenhar(Ctx c, RectangleF r) => SistemaUtil.Top(c, r, SistemaProcessos.Ram, x => SistemaUtil.Bytes(x));
@@ -269,7 +314,7 @@ class RedeTrafego : Widget
     public override string Nome => "Rede";
     public override string Categoria => Cat.Sistema;
     public override string Descricao => "Velocidade de download e upload com gráfico ao vivo.";
-    public override float Largura => 132;
+    public override float Largura => 134;
     public override SizeF Painel => new(300, 196);
     readonly List<float> down = new(), up = new();
     readonly Dictionary<uint, (ulong i, ulong o)> ant = new();
@@ -300,22 +345,21 @@ class RedeTrafego : Widget
         t0 = agora;
     }
     static void Guardar(List<float> l, float v) { l.Add(v); if (l.Count > 60) l.RemoveAt(0); }
+    static string Vel(float v) => v < 0 ? "—" : SistemaUtil.Bytes(v) + "/s";
 
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        Linha(c, new RectangleF(r.X + 6, r.Y + 4, r.Width - 58, 18), "↓", vIn, Ctx.Azul);
-        Linha(c, new RectangleF(r.X + 6, r.Y + 22, r.Width - 58, 18), "↑", vOut, Ctx.Roxo);
-        Graficos(c, new RectangleF(r.Right - 48, r.Y + 9, 42, 26));
+        var q = new RectangleF(r.X + 9, r.Y + 6, r.Width - 18, 14); float m = q.Width / 2;
+        c.Icone("", q with { Width = 10 }, 9.5f, Ctx.Ciano);                  // ↓ à esquerda, ↑ à direita
+        c.Texto(Vel(vIn), new RectangleF(q.X + 13, q.Y, m - 13, q.Height), 10, null, P.Negrito, Al.Ini);
+        c.Icone("", new RectangleF(q.Right - 10, q.Y, 10, q.Height), 9.5f, Ctx.Roxo);
+        c.Texto(Vel(vOut), new RectangleF(q.X + m, q.Y, m - 13, q.Height), 10, null, P.Negrito, Al.Fim);
+        Graficos(c, new RectangleF(r.X + 9, r.Y + 25, r.Width - 18, 9), false);
     }
-    static void Linha(Ctx c, RectangleF q, string seta, float v, Color cor, float tam = 12.5f)
-    {
-        c.Texto(seta, q with { Width = 12 }, tam, cor, P.Semi);
-        c.Texto(v < 0 ? "—" : SistemaUtil.Bytes(v) + "/s", new RectangleF(q.X + 14, q.Y, q.Width - 14, q.Height), tam, null, P.Semi, Al.Ini);
-    }
-    void Graficos(Ctx c, RectangleF g)
+    void Graficos(Ctx c, RectangleF g, bool area)
     {
         float max = Math.Max(8192, Math.Max(down.Count > 0 ? down.Max() : 0, up.Count > 0 ? up.Max() : 0));
-        c.Grafico(g, down, Ctx.Azul, true, 0, max); c.Grafico(g, up, Ctx.Roxo, false, 0, max);
+        c.Grafico(g, down, Ctx.Ciano, area, 0, max); c.Grafico(g, up, Ctx.Roxo, false, 0, max);
     }
     public override void DesenharPainel(Ctx c, RectangleF r)
     {
@@ -323,10 +367,12 @@ class RedeTrafego : Widget
         float m = r.Width / 2;
         c.Texto("Download", new RectangleF(r.X, r.Y + 30, m, 16), 11.5f, c.T.Texto2, h: Al.Ini);
         c.Texto("Upload", new RectangleF(r.X + m, r.Y + 30, m, 16), 11.5f, c.T.Texto2, h: Al.Ini);
-        Linha(c, new RectangleF(r.X, r.Y + 46, m, 22), "↓", vIn, Ctx.Azul, 16);
-        Linha(c, new RectangleF(r.X + m, r.Y + 46, m, 22), "↑", vOut, Ctx.Roxo, 16);
+        c.Icone("", new RectangleF(r.X, r.Y + 46, 14, 22), 13, Ctx.Ciano);
+        c.Texto(Vel(vIn), new RectangleF(r.X + 18, r.Y + 46, m - 18, 22), 16, null, P.Negrito, Al.Ini);
+        c.Icone("", new RectangleF(r.X + m, r.Y + 46, 14, 22), 13, Ctx.Roxo);
+        c.Texto(Vel(vOut), new RectangleF(r.X + m + 18, r.Y + 46, m - 18, 22), 16, null, P.Negrito, Al.Ini);
         var g = new RectangleF(r.X, r.Y + 78, r.Width, 86); c.Card(g);
-        Graficos(c, RectangleF.Inflate(g, -8, -10));
+        Graficos(c, RectangleF.Inflate(g, -8, -10), true);
         var t = new RectangleF(r.X, r.Bottom - 18, r.Width, 18);
         c.Texto("Desde que abriu", t, 11.5f, c.T.Texto2, h: Al.Ini);
         c.Texto($"↓ {SistemaUtil.Bytes(totalIn)}    ↑ {SistemaUtil.Bytes(totalOut)}", t, 12.5f, null, P.Semi, Al.Fim);
@@ -343,7 +389,7 @@ class TemperaturaCpu : Widget
     public override string Nome => "Temperatura";
     public override string Categoria => Cat.Sistema;
     public override string Descricao => "Temperatura num medidor, com a carga de CPU e RAM ao lado.";
-    public override float Largura => 116;
+    public override float Largura => 134;
     nint h; bool semSensor; float graus = float.NaN; int ocupado;
     [DllImport("advapi32", CharSet = CharSet.Unicode)] static extern int PerfOpenQueryHandle(string maquina, out nint h);
     [DllImport("advapi32")] static extern unsafe int PerfAddCounters(nint h, byte* c, int tam);
@@ -375,47 +421,55 @@ class TemperaturaCpu : Widget
 
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        var a = new RectangleF(r.X + 3, r.Y + 3, 38, 38); var arco = RectangleF.Inflate(a, -2, -2);
+        var a = new RectangleF(r.X + 8, r.Y + 6, 32, 32);
         bool ok = !float.IsNaN(graus);
-        SistemaUtil.Arco(c, arco, 135, 270, Color.FromArgb(40, c.T.Texto), 3.5f);
-        if (ok) SistemaUtil.Arco(c, arco, 135, Math.Max(1, 270 * Math.Clamp((graus - 20) / 80, 0, 1)), graus >= 80 ? Ctx.Vermelho : graus >= 60 ? Ctx.Laranja : Ctx.Verde, 3.5f);
-        c.Texto(ok ? $"{graus:0}°" : "—", a with { Y = a.Y - 1 }, 13, null, P.Semi);
-        c.Icone("\uE9CA", new RectangleF(a.X, a.Bottom - 11, a.Width, 10), 9, c.T.Texto2);
-        float x = a.Right + 8, w = r.Right - x - 6;
-        Par(c, new RectangleF(x, r.Y + 4.5f, w, 17), "CPU", SistemaCarga.Cpu);
-        Par(c, new RectangleF(x, r.Y + 22.5f, w, 17), "RAM", SistemaCarga.Ram);
+        SistemaUtil.Arco(c, a, 135, 270, Color.FromArgb(40, c.T.Texto), 2.6f);
+        if (ok) SistemaUtil.Arco(c, a, 135, Math.Max(1, 270 * Math.Clamp((graus - 20) / 80, 0, 1)), graus >= 80 ? Ctx.Vermelho : graus >= 60 ? Ctx.Laranja : Ctx.Verde, 2.6f);
+        c.Texto(ok ? $"{graus:0}°" : "—", a with { Y = a.Y - 2 }, 11.5f, null, P.Negrito);
+        c.Texto("CPU", new RectangleF(a.X, a.Bottom - 10, a.Width, 11), 7.5f, c.T.Texto2, P.Semi);
+        float x = r.X + 50, w = r.Right - x - 10;
+        Par(c, new RectangleF(x, r.Y + 7, w, 15), "CPU", SistemaCarga.Cpu);
+        Par(c, new RectangleF(x, r.Y + 22, w, 15), "RAM", SistemaCarga.Ram);
     }
     static void Par(Ctx c, RectangleF q, string rotulo, float v)
     {
-        c.Texto(rotulo, q, 11, c.T.Texto2, h: Al.Ini);
-        c.Texto(SistemaUtil.Pct(v), q, 12.5f, null, P.Semi, Al.Fim);
+        c.Texto(rotulo, q, 9, c.T.Texto2, P.Semi, Al.Ini);
+        c.Barra(new RectangleF(q.X + 24, q.Y + q.Height / 2 - 1.5f, 22, 3), v, Ctx.Azul);
+        c.Texto(SistemaUtil.Pct(v), q, 10.5f, null, P.Negrito, Al.Fim);
     }
 }
 
-// ===================== Bateria (cinco estilos) =====================
+// ===================== Bateria (cinco estilos, tiles quadrados) =====================
 
 abstract class BateriaBase : Widget
 {
     public override string Categoria => Cat.Sistema;
+    public override float Largura => 44;
     public override string Dica => SistemaBateria.Tem ? $"Bateria em {SistemaBateria.Pct} · {SistemaBateria.Estado}" : "Este PC não tem bateria";
     public override void Tick() => SistemaBateria.Ler();
 }
 
+// Tile que enche de azul (com onda) conforme a carga.
 class BateriaNivel : BateriaBase
 {
     public override string Id => "bateria";
     public override string Nome => "Bateria";
-    public override string Descricao => "Nível da bateria num medidor que enche, com o estado de carga.";
-    public override float Largura => 112;
+    public override string Descricao => "O tile enche de azul conforme a carga, com o número no meio.";
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        var b = new RectangleF(r.X + 5, r.Y + 13, 32, 18); var cor = Color.FromArgb(SistemaBateria.Tem ? 170 : 70, c.T.Texto);
-        c.Borda(b, cor, 5, 1.5f);
-        c.Ret(new RectangleF(b.Right + 1.5f, b.Y + 5.5f, 2.5f, 7), cor, 1);
-        var f = RectangleF.Inflate(b, -3, -3); f.Width *= SistemaBateria.Tem ? SistemaBateria.Nivel : 0;
-        if (f.Width > 1) c.Ret(f, SistemaBateria.Cor, 2.5f);
-        if (SistemaBateria.Carregando) c.Icone("\uE945", b, 12, c.T.Texto);
-        SistemaUtil.Valor(c, new RectangleF(b.Right + 11, r.Y, r.Right - b.Right - 11, r.Height), SistemaBateria.Pct, SistemaBateria.Estado);
+        float n = SistemaBateria.Tem ? SistemaBateria.Nivel : 0;
+        if (n > 0)
+        {
+            var est = c.G.Save(); using (var clip = Ctx.Caminho(r, 12)) c.G.SetClip(clip, CombineMode.Intersect);
+            float y = r.Bottom - (r.Height + 3) * n;                                // cheia: a onda passa do topo
+            var pts = new PointF[25];
+            for (int i = 0; i < 25; i++) pts[i] = new(r.X + r.Width * i / 24f, y + 1.8f * (float)Math.Sin(i / 24f * 8.5 + 0.8));
+            using var p = new GraphicsPath(); p.AddLines(pts); p.AddLine(r.Right, r.Bottom, r.X, r.Bottom); p.CloseFigure();
+            bool baixa = n <= 0.2f && !SistemaBateria.Carregando;
+            using var b = new LinearGradientBrush(r, baixa ? Color.FromArgb(255, 130, 120) : Color.FromArgb(100, 205, 255), baixa ? Ctx.Vermelho : Color.FromArgb(10, 122, 255), 90f);
+            c.G.FillPath(b, p); c.G.Restore(est);
+        }
+        SistemaUtil.Num(c, r, SistemaBateria.Num, 12, n >= 0.6f ? Color.White : null, SistemaBateria.Carregando);
     }
 }
 
@@ -423,24 +477,25 @@ class BateriaAnel : BateriaBase
 {
     public override string Id => "bateria_anel";
     public override string Nome => "Bateria em anel";
-    public override string Descricao => "Carga num anel em volta do número; uma faísca corre enquanto carrega.";
-    public override float Largura => 126;
+    public override string Descricao => "Carga num anel em volta do número; um cometa corre enquanto carrega.";
     System.Windows.Forms.Timer anim; Camada alvo; long visto;
 
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        var a = new RectangleF(r.X + 3, r.Y + 3, 38, 38); float n = SistemaBateria.Tem ? SistemaBateria.Nivel : 0;
-        c.Anel(a, n, SistemaBateria.Cor, 3.5f);
-        c.Texto(SistemaBateria.Tem ? $"{n * 100:0}" : "—", a, 13, null, P.Semi);
-        if (SistemaBateria.Carregando)                                             // faísca percorre a parte cheia do anel
+        var a = SistemaUtil.Quadrado(r, 35); float n = SistemaBateria.Tem ? SistemaBateria.Nivel : 0;
+        c.Anel(a, n, SistemaBateria.Cor, 3);
+        SistemaUtil.Num(c, a, SistemaBateria.Num, 11.5f, null, SistemaBateria.Carregando);
+        if (SistemaBateria.Carregando)                                             // cometa branco percorre a parte cheia do anel
         {
-            double ang = (-90 + 360 * n * (Environment.TickCount64 % 1500 / 1500.0)) * Math.PI / 180;
-            float x = a.X + 19 + 17.25f * (float)Math.Cos(ang), y = a.Y + 19 + 17.25f * (float)Math.Sin(ang);
-            c.Circulo(new RectangleF(x - 4, y - 4, 8, 8), Color.FromArgb(130, Ctx.Amarelo));
-            c.Circulo(new RectangleF(x - 2, y - 2, 4, 4), Color.White);
+            double ini = -90 + 360 * n * (Environment.TickCount64 % 1500 / 1500.0);
+            for (int k = 4; k >= 0; k--)
+            {
+                double ang = (ini - k * 9) * Math.PI / 180; float d = 3.4f - k * 0.45f;
+                float x = a.X + 17.5f + 16 * (float)Math.Cos(ang), y = a.Y + 17.5f + 16 * (float)Math.Sin(ang);
+                c.Circulo(new RectangleF(x - d / 2, y - d / 2, d, d), Color.FromArgb(255 - k * 50, Color.White));
+            }
             Animar(c);
         }
-        SistemaUtil.Valor(c, new RectangleF(a.Right + 8, r.Y, r.Right - a.Right - 8, r.Height), SistemaBateria.Estado, SistemaBateria.Rodape, 13);
     }
     void Animar(Ctx c)                                                             // 10 fps, só enquanto carrega e está à vista
     {
@@ -454,51 +509,60 @@ class BateriaAnel : BateriaBase
     }
 }
 
+// Anel tracejado em volta de um núcleo escuro que brilha.
 class BateriaNucleo : BateriaBase
 {
     public override string Id => "bateria_nucleo";
     public override string Nome => "Núcleo de energia";
-    public override string Descricao => "Doze células em volta do núcleo que acendem conforme a carga.";
-    public override float Largura => 122;
+    public override string Descricao => "Dezesseis células em volta de um núcleo que brilha, acesas conforme a carga.";
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        float cx = r.X + 22, cy = r.Y + 22; int acesas = SistemaBateria.Tem ? (int)Math.Round(SistemaBateria.Nivel * 12) : 0;
-        var apagada = Color.FromArgb(40, c.T.Texto);
-        for (int i = 0; i < 12; i++)
+        var a = SistemaUtil.Quadrado(r, 34); var cor = SistemaBateria.Cor;
+        int acesas = SistemaBateria.Tem ? (int)Math.Round(SistemaBateria.Nivel * 16) : 0;
+        for (int i = 0; i < 16; i++) SistemaUtil.Arco(c, a, -90 + i * 22.5f + 4, 14.5f, i < acesas ? cor : Color.FromArgb(40, c.T.Texto), 2.6f, false);
+        var brilho = SistemaUtil.Quadrado(r, 30);
+        using (var gp = new GraphicsPath())
         {
-            double a = (i * 30 - 75) * Math.PI / 180; float co = (float)Math.Cos(a), si = (float)Math.Sin(a);
-            c.Linha(new PointF(cx + 10 * co, cy + 10 * si), new PointF(cx + 17.5f * co, cy + 17.5f * si), i < acesas ? SistemaBateria.Cor : apagada, 3.2f);
+            gp.AddEllipse(brilho);
+            using var pg = new PathGradientBrush(gp) { CenterColor = Color.FromArgb(SistemaBateria.Tem ? 170 : 0, cor), SurroundColors = [Color.FromArgb(0, cor)] };
+            c.G.FillPath(pg, gp);
         }
-        if (SistemaBateria.Carregando) c.Icone("\uE945", new RectangleF(cx - 8, cy - 8, 16, 16), 10, SistemaBateria.Cor);
-        else c.Circulo(new RectangleF(cx - 4, cy - 4, 8, 8), SistemaBateria.Tem ? SistemaBateria.Cor : apagada);
-        SistemaUtil.Valor(c, new RectangleF(r.X + 50, r.Y, r.Width - 52, r.Height), SistemaBateria.Pct, SistemaBateria.Estado);
+        var nucleo = SistemaUtil.Quadrado(r, 21);
+        c.Circulo(nucleo, Color.FromArgb(14, 14, 16));
+        using (var pen = new Pen(SistemaBateria.Tem ? cor : Color.FromArgb(60, 255, 255, 255), 1.2f)) c.G.DrawEllipse(pen, nucleo);
+        SistemaUtil.Num(c, nucleo, SistemaBateria.Num, SistemaBateria.Num.Length > 2 ? 8.5f : 10.5f, Color.White);
     }
 }
 
+// Número em matriz de pontos em cima e uma grade 7×4 que enche de baixo para cima.
 class BateriaPontos : BateriaBase
 {
     public override string Id => "bateria_pontos";
     public override string Nome => "Bateria em pontos";
     public override string Descricao => "Número e carga desenhados numa matriz de pontos.";
-    public override float Largura => 146;
-    // dígitos 3×5 (bit 14 = canto superior esquerdo): 0–9, % e -
+    // dígitos 3×5 (bit 14 = canto superior esquerdo): 0–9 e -
     static readonly int[] fonte = [0b111_101_101_101_111, 0b010_110_010_010_111, 0b111_001_111_100_111, 0b111_001_111_001_111, 0b101_101_111_001_001,
-        0b111_100_111_001_111, 0b111_100_111_101_111, 0b111_001_001_001_001, 0b111_101_111_101_111, 0b111_101_111_001_111, 0b101_001_010_100_101, 0b000_000_111_000_000];
+        0b111_100_111_001_111, 0b111_100_111_101_111, 0b111_001_001_001_001, 0b111_101_111_101_111, 0b111_101_111_001_111, 0b000_000_111_000_000];
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        const float PASSO = 3.6f, PONTO = 2.6f; float x0 = r.X + 6, y0 = r.Y + 9;
-        bool tem = SistemaBateria.Tem; var apagado = Color.FromArgb(28, c.T.Texto); var aceso = tem ? c.T.Texto : c.T.Texto2;
-        string s = tem ? $"{SistemaBateria.Nivel * 100:0}%" : "--%";
-        for (int k = 0; k < 4; k++)                                                // 4 casas, alinhado à direita
+        bool tem = SistemaBateria.Tem; var cor = tem ? SistemaBateria.Cor : c.T.Texto2;
+        string s = tem ? $"{SistemaBateria.Nivel * 100:0}" : "--";
+        const float PD = 2, DD = 1.8f;                                           // número pequeno, centralizado
+        float x0 = r.X + (r.Width - ((s.Length * 4 - 1) * PD - (PD - DD))) / 2, y0 = r.Y + 6;
+        for (int k = 0; k < s.Length; k++)
         {
-            int j = k - (4 - s.Length), g = j < 0 ? 0 : fonte[s[j] == '%' ? 10 : s[j] == '-' ? 11 : s[j] - '0'];
+            int g = fonte[s[k] == '-' ? 10 : s[k] - '0'];
             for (int b = 0; b < 15; b++)
-                c.Circulo(new RectangleF(x0 + (k * 4 + b % 3) * PASSO, y0 + b / 3 * PASSO, PONTO, PONTO), ((g >> (14 - b)) & 1) == 1 ? aceso : apagado);
+                if (((g >> (14 - b)) & 1) == 1) c.Circulo(new RectangleF(x0 + (k * 4 + b % 3) * PD, y0 + b / 3 * PD, DD, DD), cor);
         }
-        int acesos = tem ? (int)Math.Round(SistemaBateria.Nivel * 15) : 0;
-        for (int i = 0; i < 15; i++) c.Circulo(new RectangleF(x0 + i * PASSO, y0 + 6 * PASSO, PONTO, PONTO), i < acesos ? SistemaBateria.Cor : apagado);
-        float x = x0 + 15 * PASSO + 8;
-        SistemaUtil.Valor(c, new RectangleF(x, r.Y, r.Right - x - 4, r.Height), SistemaBateria.Estado, SistemaBateria.Rodape, 13);
+        const float PX = 5.1f, PY = 4.8f, D = 3.8f;                                 // grade 7×4, acende de baixo para cima
+        int acesos = tem ? (int)Math.Round(SistemaBateria.Nivel * 28) : 0;
+        float gx = r.X + (r.Width - 6 * PX - D) / 2, gy = r.Y + 19.5f;
+        for (int i = 0; i < 28; i++)
+        {
+            int lin = i / 7, col = i % 7;
+            c.Circulo(new RectangleF(gx + col * PX, gy + lin * PY, D, D), (3 - lin) * 7 + col < acesos ? cor : Color.FromArgb(40, c.T.Texto));
+        }
     }
 }
 
@@ -507,23 +571,22 @@ class BateriaMedidor : BateriaBase
     public override string Id => "bateria_medidor";
     public override string Nome => "Medidor de combustível";
     public override string Descricao => "Ponteiro de E a F, como o marcador de combustível do carro.";
-    public override float Largura => 126;
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        float cx = r.X + 26, cy = r.Y + 29, R = 20; var arco = new RectangleF(cx - R, cy - R, 2 * R, 2 * R);
-        SistemaUtil.Arco(c, arco, 180, 180, Color.FromArgb(45, c.T.Texto), 3);
-        SistemaUtil.Arco(c, arco, 180, 32, Ctx.Vermelho, 3);                      // reserva
-        for (int i = 0; i <= 4; i++)
+        float cx = r.X + 22, cy = r.Y + 22; bool tem = SistemaBateria.Tem;
+        for (int i = 0; i < 6; i++)                                                // marcas de E (vermelha) a F
         {
-            double a = Math.PI * (1 + i / 4.0); float co = (float)Math.Cos(a), si = (float)Math.Sin(a);
-            c.Linha(new PointF(cx + (R - 7) * co, cy + (R - 7) * si), new PointF(cx + (R - 4) * co, cy + (R - 4) * si), c.T.Texto2, 1.3f);
+            double a = (200 + i * 28) * Math.PI / 180; float co = (float)Math.Cos(a), si = (float)Math.Sin(a);
+            c.Linha(new PointF(cx + 13.5f * co, cy + 13.5f * si), new PointF(cx + 17 * co, cy + 17 * si), i == 0 ? Ctx.Vermelho : c.T.Texto2, i == 0 ? 2.2f : 1.2f);
         }
-        c.Texto("E", new RectangleF(cx - R - 5, cy + 2, 10, 12), 10, c.T.Texto2, P.Semi);
-        c.Texto("F", new RectangleF(cx + R - 5, cy + 2, 10, 12), 10, c.T.Texto2, P.Semi);
-        double p = Math.PI * (1 + (SistemaBateria.Tem ? SistemaBateria.Nivel : 0));
-        c.Linha(new PointF(cx, cy), new PointF(cx + (R - 3) * (float)Math.Cos(p), cy + (R - 3) * (float)Math.Sin(p)), SistemaBateria.Tem ? Ctx.Laranja : c.T.Texto2, 2.2f);
-        c.Circulo(new RectangleF(cx - 3.5f, cy - 3.5f, 7, 7), c.T.Texto);
-        SistemaUtil.Valor(c, new RectangleF(cx + R + 10, r.Y, r.Right - cx - R - 10, r.Height), SistemaBateria.Pct, SistemaBateria.Estado);
+        c.Texto("E", new RectangleF(cx - 13, cy - 4, 6, 10), 6.5f, c.T.Texto2, P.Semi);
+        c.Texto("F", new RectangleF(cx + 7, cy - 4, 6, 10), 6.5f, c.T.Texto2, P.Semi);
+        double p = (200 + 140 * (tem ? SistemaBateria.Nivel : 0)) * Math.PI / 180;
+        c.Linha(new PointF(cx, cy), new PointF(cx + 15 * (float)Math.Cos(p), cy + 15 * (float)Math.Sin(p)), tem ? Ctx.Laranja : c.T.Texto2, 1.8f);
+        c.Circulo(new RectangleF(cx - 2.5f, cy - 2.5f, 5, 5), Color.FromArgb(20, 20, 22));
+        using (var pen = new Pen(c.T.Texto2, 0.8f)) c.G.DrawEllipse(pen, cx - 2.5f, cy - 2.5f, 5, 5);
+        c.Texto(SistemaBateria.Num, new RectangleF(r.X, r.Y + 25.5f, r.Width, 15), 10.5f, null, P.Negrito);
+        if (SistemaBateria.Carregando || tem && SistemaBateria.Tomada) c.Circulo(new RectangleF(r.X + 33, r.Y + 31.5f, 3.2f, 3.2f), Ctx.Verde);
     }
 }
 
@@ -535,7 +598,7 @@ class ArmazenamentoDisco : Widget
     public override string Nome => "Armazenamento";
     public override string Categoria => Cat.Sistema;
     public override string Descricao => "Espaço livre do disco do sistema; o card mostra todos os discos.";
-    public override float Largura => 124;
+    public override float Largura => 106;
     public override SizeF Painel => new(300, 30 + 50 * Math.Clamp(discos.Length, 1, 6));
     record Disco(string Nome, string Raiz, long Livre, long Total);
     Disco[] discos = []; int n;
@@ -561,13 +624,11 @@ class ArmazenamentoDisco : Widget
 
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        c.Icone("\uEDA2", new RectangleF(r.X + 4, r.Y, 24, r.Height), 18, c.T.Texto2);
-        float x = r.X + 34, w = r.Right - x - 6;
-        if (Sistema is not Disco d) { SistemaUtil.Valor(c, new RectangleF(x, r.Y, w, r.Height), "—", "Disco"); return; }
-        string v = SistemaUtil.Bytes(d.Livre);
-        c.Texto(v, new RectangleF(x, r.Y + 4, w, 21), 15, null, P.Semi, Al.Ini, Al.Fim);
-        c.Texto("livres", new RectangleF(x + c.Medir(v, 15, P.Semi).Width + 4, r.Y + 4, w, 20), 11.5f, c.T.Texto2, h: Al.Ini, v: Al.Fim);
-        c.Barra(new RectangleF(x, r.Y + 30, w, 5), Uso(d), Cor(c, Uso(d)));
+        float x = r.X + 10, w = r.Width - 20;
+        var d = Sistema; string v = d != null ? SistemaUtil.Bytes(d.Livre) : "—";
+        c.Texto(v, new RectangleF(x, r.Y + 5, w, 20), 14, null, P.Negrito, Al.Ini, Al.Fim);
+        c.Texto("livres", new RectangleF(x + c.Medir(v, 14, P.Negrito).Width + 4, r.Y + 5, w, 19), 10, c.T.Texto2, h: Al.Ini, v: Al.Fim);
+        c.Barra(new RectangleF(x, r.Y + 29, w, 4.5f), d != null ? Uso(d) : 0, d != null ? Cor(c, Uso(d)) : null);
     }
     public override void DesenharPainel(Ctx c, RectangleF r)
     {
@@ -577,7 +638,7 @@ class ArmazenamentoDisco : Widget
         {
             var d = discos[i]; var q = new RectangleF(r.X, r.Y + 30 + i * 50, r.Width, 46);
             if (c.Botao(q, "Abrir " + d.Raiz, 10)) W.Abrir(d.Raiz);
-            c.Icone("\uEDA2", new RectangleF(q.X + 6, q.Y + 6, 22, 18), 15, c.T.Texto2);
+            c.Icone("", new RectangleF(q.X + 6, q.Y + 6, 22, 18), 15, c.T.Texto2);
             c.Texto(d.Nome, new RectangleF(q.X + 34, q.Y + 5, q.Width * 0.5f, 20), 13, null, P.Semi, Al.Ini);
             c.Texto($"{SistemaUtil.Bytes(d.Livre)} livres de {SistemaUtil.Bytes(d.Total)}", new RectangleF(q.X + 34, q.Y + 5, q.Width - 42, 20), 11.5f, c.T.Texto2, h: Al.Fim);
             c.Barra(new RectangleF(q.X + 34, q.Y + 30, q.Width - 42, 6), Uso(d), Cor(c, Uso(d)));
@@ -590,9 +651,10 @@ class LixeiraReciclagem : Widget
     public override string Id => "lixeira";
     public override string Nome => "Lixeira";
     public override string Categoria => Cat.Sistema;
-    public override string Descricao => "Quantos itens e quanto espaço há na lixeira.";
-    public override float Largura => 112;
+    public override string Descricao => "A lixeira num tile; o card mostra quantos itens e quanto espaço ocupam.";
+    public override float Largura => 44;
     public override SizeF Painel => new(260, 96);
+    public override string Dica => itens > 0 ? $"Lixeira: {Itens} ({SistemaUtil.Bytes(tamanho)})" : "Lixeira vazia";
     long itens = -1, tamanho; int n;
     [StructLayout(LayoutKind.Sequential)] struct Info { public int cb; public long tam, itens; }
     [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHQueryRecycleBinW(string raiz, ref Info i);
@@ -604,16 +666,17 @@ class LixeiraReciclagem : Widget
 
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        c.Icone("\uE74D", new RectangleF(r.X + 4, r.Y, 26, r.Height), 18, itens > 0 ? c.T.Texto : c.T.Texto2);
-        SistemaUtil.Valor(c, new RectangleF(r.X + 36, r.Y, r.Width - 38, r.Height), Itens, itens > 0 ? SistemaUtil.Bytes(tamanho) : "Lixeira");
+        var a = SistemaUtil.Quadrado(r, 29);
+        c.Circulo(a, Color.FromArgb(22, c.T.Texto));
+        c.Icone("", a, 13, itens > 0 ? c.T.Texto : c.T.Texto2);
     }
     public override void DesenharPainel(Ctx c, RectangleF r)
     {
         SistemaUtil.Titulo(c, r, "Lixeira", itens > 0 ? SistemaUtil.Bytes(tamanho) : null);
         c.Texto(itens == 0 ? "A lixeira está vazia" : itens < 0 ? "Lendo…" : Itens, new RectangleF(r.X, r.Y + 26, r.Width, 18), 12.5f, c.T.Texto2, h: Al.Ini);
         float m = (r.Width - 8) / 2;
-        if (SistemaUtil.Botao(c, new RectangleF(r.X, r.Bottom - 36, m, 36), "\uE838", "Abrir")) W.Abrir("explorer.exe", "shell:RecycleBinFolder");
-        if (SistemaUtil.Botao(c, new RectangleF(r.Right - m, r.Bottom - 36, m, 36), "\uE74D", "Esvaziar", itens != 0))
+        if (SistemaUtil.Botao(c, new RectangleF(r.X, r.Bottom - 36, m, 36), "", "Abrir")) W.Abrir("explorer.exe", "shell:RecycleBinFolder");
+        if (SistemaUtil.Botao(c, new RectangleF(r.Right - m, r.Bottom - 36, m, 36), "", "Esvaziar", itens != 0))
         {
             var t = new Thread(() => { SHEmptyRecycleBinW(0, null, 0); Consultar(); }) { IsBackground = true };   // flags 0: o Windows pede confirmação
             t.SetApartmentState(ApartmentState.STA); t.Start();
@@ -621,20 +684,25 @@ class LixeiraReciclagem : Widget
     }
 }
 
-// ===================== Progresso do dia, mês e ano =====================
+// ===================== Progresso do dia, mês e ano (grades de pontos) =====================
 
 abstract class ProgressoBase : Widget
 {
     public override string Categoria => Cat.Sistema;
-    public override float Largura => 112;
     protected abstract (double frac, string rotulo, string dica) Agora();
+    protected abstract (int cols, int lins, float d, float px, float py) Grade { get; }
     public override string Dica => Agora().dica;
+    protected static string Mes(DateTime n) => n.ToString("MMM").TrimEnd('.');
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        var (f, rot, _) = Agora(); var q = new RectangleF(r.X + 8, r.Y + 4, r.Width - 16, 22);
-        c.Texto($"{f * 100:0}%", q, 16, null, P.Semi, Al.Ini);
-        c.Texto(rot, q, 11.5f, c.T.Texto2, h: Al.Fim);
-        c.Barra(new RectangleF(q.X, r.Y + 30, q.Width, 6), (float)f);
+        var (f, rot, _) = Agora(); var (cols, lins, d, px, py) = Grade;
+        int total = cols * lins, cheios = (int)Math.Round(f * total);
+        float x0 = r.X + (r.Width - (cols - 1) * px - d) / 2, y0 = r.Y + 16 - ((lins - 1) * py + d) / 2;
+        for (int i = 0; i < total; i++)
+            c.Circulo(new RectangleF(x0 + i % cols * px, y0 + i / cols * py, d, d), i < cheios ? c.T.Texto : Color.FromArgb(30, c.T.Texto));
+        var q = new RectangleF(r.X + 10, r.Y + 27.5f, r.Width - 20, 15);
+        c.Texto(rot, q, 9, c.T.Texto2, h: Al.Ini);
+        c.Texto($"{f * 100:0}%", q, 10.5f, null, P.Negrito, Al.Fim);
     }
 }
 
@@ -642,11 +710,13 @@ class ProgressoDia : ProgressoBase
 {
     public override string Id => "progresso_dia";
     public override string Nome => "Progresso do dia";
-    public override string Descricao => "Quanto do dia de hoje já passou.";
+    public override string Descricao => "Quanto do dia de hoje já passou, numa grade de pontos.";
+    public override float Largura => 110;
+    protected override (int, int, float, float, float) Grade => (10, 3, 6.6f, 9.2f, 9.2f);
     protected override (double, string, string) Agora()
     {
-        var t = DateTime.Now.TimeOfDay; var falta = TimeSpan.FromDays(1) - t;
-        return (t.TotalDays, "Hoje", $"Faltam {falta.Hours} h {falta.Minutes:00} min para acabar o dia");
+        var n = DateTime.Now; var falta = TimeSpan.FromDays(1) - n.TimeOfDay;
+        return (n.TimeOfDay.TotalDays, $"{n.Day} {Mes(n)}", $"Faltam {falta.Hours} h {falta.Minutes:00} min para acabar o dia");
     }
 }
 
@@ -654,11 +724,13 @@ class ProgressoMes : ProgressoBase
 {
     public override string Id => "progresso_mes";
     public override string Nome => "Progresso do mês";
-    public override string Descricao => "Quanto do mês já passou.";
+    public override string Descricao => "Quanto do mês já passou, numa grade de pontos.";
+    public override float Largura => 92;
+    protected override (int, int, float, float, float) Grade => (10, 3, 5.6f, 7.6f, 7.5f);
     protected override (double, string, string) Agora()
     {
-        var n = DateTime.Now; int dias = DateTime.DaysInMonth(n.Year, n.Month); var mes = n.ToString("MMMM");
-        return ((n.Day - 1 + n.TimeOfDay.TotalDays) / dias, char.ToUpper(mes[0]) + mes[1..], $"Dia {n.Day} de {dias}");
+        var n = DateTime.Now; int dias = DateTime.DaysInMonth(n.Year, n.Month); var m = Mes(n);
+        return ((n.Day - 1 + n.TimeOfDay.TotalDays) / dias, $"{char.ToUpper(m[0])}{m[1..]} {n.Year}", $"Dia {n.Day} de {dias}");
     }
 }
 
@@ -667,18 +739,11 @@ class ProgressoAno : ProgressoBase
     public override string Id => "progresso_ano";
     public override string Nome => "Progresso do ano";
     public override string Descricao => "O ano numa grade de pontos (um por semana) que vai enchendo.";
-    public override float Largura => 136;
+    public override float Largura => 108;
+    protected override (int, int, float, float, float) Grade => (13, 4, 4.6f, 7.2f, 6.9f);   // 4 trimestres de 13 semanas
     protected override (double, string, string) Agora()
     {
         var n = DateTime.Now; int dias = DateTime.IsLeapYear(n.Year) ? 366 : 365;
         return ((n.DayOfYear - 1 + n.TimeOfDay.TotalDays) / dias, n.Year.ToString(), $"Dia {n.DayOfYear} de {dias}");
-    }
-    public override void Desenhar(Ctx c, RectangleF r)
-    {
-        var (f, rot, _) = Agora(); int cheias = (int)(f * 52);
-        for (int i = 0; i < 52; i++)                                               // 4 linhas = 4 trimestres de 13 semanas
-            c.Circulo(new RectangleF(r.X + 8 + i % 13 * 6, r.Y + 10 + i / 13 * 6, 4.4f, 4.4f),
-                i < cheias ? c.T.Destaque : i == cheias ? Color.FromArgb(120, c.T.Destaque) : Color.FromArgb(35, c.T.Texto));
-        SistemaUtil.Valor(c, new RectangleF(r.X + 92, r.Y, r.Width - 94, r.Height), $"{f * 100:0}%", rot);
     }
 }
