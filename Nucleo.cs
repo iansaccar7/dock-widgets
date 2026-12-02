@@ -12,7 +12,7 @@ record Tema(string Nome, Color Fundo, Color Painel, Color Borda, Color Card, Col
     [
         new("Black", Color.FromArgb(242, 12, 12, 14), Color.FromArgb(250, 18, 18, 20), Color.FromArgb(38, 255, 255, 255), Color.FromArgb(255, 30, 30, 33), Color.White, Color.FromArgb(150, 150, 158), Color.FromArgb(10, 132, 255), Color.FromArgb(28, 255, 255, 255), 0),
         new("White", Color.FromArgb(245, 246, 246, 248), Color.FromArgb(252, 248, 248, 250), Color.FromArgb(30, 0, 0, 0), Color.FromArgb(255, 255, 255, 255), Color.FromArgb(28, 28, 30), Color.FromArgb(112, 112, 120), Color.FromArgb(0, 122, 255), Color.FromArgb(16, 0, 0, 0), 0),
-        new("Liquid Glass", Color.FromArgb(42, 255, 255, 255), Color.FromArgb(215, 36, 36, 42), Color.FromArgb(80, 255, 255, 255), Color.FromArgb(30, 255, 255, 255), Color.White, Color.FromArgb(215, 255, 255, 255), Color.White, Color.FromArgb(36, 255, 255, 255), 3),
+        new("Liquid Glass", Color.FromArgb(125, 22, 22, 25), Color.FromArgb(228, 30, 30, 34), Color.FromArgb(58, 255, 255, 255), Color.FromArgb(14, 255, 255, 255), Color.White, Color.FromArgb(190, 255, 255, 255), Color.White, Color.FromArgb(26, 255, 255, 255), 3),   // vidro escuro esfumaçado
         new("iOS Glass", Color.FromArgb(175, 248, 248, 250), Color.FromArgb(235, 248, 248, 250), Color.FromArgb(140, 255, 255, 255), Color.FromArgb(170, 255, 255, 255), Color.FromArgb(22, 22, 24), Color.FromArgb(92, 92, 98), Color.FromArgb(0, 122, 255), Color.FromArgb(18, 0, 0, 0), 3),
         new("Midnight", Color.FromArgb(242, 9, 12, 28), Color.FromArgb(250, 12, 16, 34), Color.FromArgb(48, 130, 150, 255), Color.FromArgb(255, 20, 26, 50), Color.FromArgb(236, 240, 255), Color.FromArgb(128, 138, 180), Color.FromArgb(110, 140, 255), Color.FromArgb(30, 140, 160, 255), 0),
     ];
@@ -149,7 +149,7 @@ class Ctx
     public void Borda(RectangleF r, Color cor, float raio = 0, float esp = 1) { using var pen = new Pen(cor, esp); using var p = Caminho(r, raio); G.DrawPath(pen, p); }
     public void Card(RectangleF r, float raio = 10) => Ret(r, T.Card, raio);
     public Color SobreDestaque => T.Destaque.GetBrightness() > 0.7f ? Color.FromArgb(24, 24, 26) : Color.White;   // texto legível sobre a cor de destaque
-    public void Cartao(RectangleF r, float raio = 12) { Ret(r, T.Card, raio); Borda(RectangleF.Inflate(r, -0.5f, -0.5f), T.Borda, raio); }   // card de vidro do dock
+    public void Cartao(RectangleF r, float raio = 12) { Ret(r, T.Card, raio); Borda(RectangleF.Inflate(r, -0.5f, -0.5f), Color.FromArgb(T.Borda.A / 2, T.Borda), raio); }   // card discreto do dock
 
     // Ícone colorido no estilo de app (quadrado arredondado) com glifo da Segoe Fluent Icons, letra ou imagem.
     public void IconeApp(RectangleF r, Color fundo, string glifo = null, string letra = null, Color? tinta = null, Image img = null)
@@ -330,8 +330,8 @@ abstract class Camada : Form
 
     public void AplicarVidro()
     {
-        int v = Tema.Atual.Vidro;
-        var ac = new W.ACCENT { Estado = v, Flags = 2, Cor = v > 0 ? 0x30101010 : 0 };
+        // desfoque do Windows desligado: neste PC ele pinta preto atrás da janela; o dock faz o próprio vidro (Doca.FundoVidro)
+        var ac = new W.ACCENT { Estado = 0 };
         var p = Marshal.AllocHGlobal(16); Marshal.StructureToPtr(ac, p, false);
         var d = new W.WCAD { Attr = 19, Data = p, Size = 16 }; W.SetWindowCompositionAttribute(Handle, ref d); Marshal.FreeHGlobal(p);
         int r = 2; W.DwmSetWindowAttribute(Handle, 33, ref r, 4);

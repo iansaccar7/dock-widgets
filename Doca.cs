@@ -12,6 +12,7 @@ class Doca : Camada
     {
         Atual = this; Text = "Dock";
         timer.Tick += (_, _) => Tick();
+        foto.Tick += (_, _) => Fotografar();
     }
 
     protected override bool SemFoco => true;
@@ -24,14 +25,50 @@ class Doca : Camada
     }
 
     // aplica tema/tamanho/posição depois de mudar as configurações
-    public void Atualizar() { AplicarVidro(); Reservar(); Render(); Recortar(Size); }
-    protected override float RaioJanela => RAIO;                                   // o desfoque do vidro segue os cantos da barra
+    public void Atualizar() { AplicarVidro(); Reservar(); vidroDe = default; Render(); }
+
+    // Vidro próprio, como o dock do Mac: uma foto do que está atrás do dock (papel de parede, mesmo animado), reduzida = desfocada.
+    // Não usa o desfoque do Windows, que neste PC pinta preto atrás da janela. A foto é refeita a cada minuto, não a cada quadro.
+    [System.Runtime.InteropServices.DllImport("user32")] static extern bool SetWindowDisplayAffinity(nint h, uint a);
+    Bitmap vidro; Rectangle vidroDe; int vidroIdade;
+    readonly System.Windows.Forms.Timer foto = new() { Interval = 80 };
+    readonly System.Drawing.Imaging.ImageAttributes espelhar = Espelhar();
+    static System.Drawing.Imaging.ImageAttributes Espelhar() { var a = new System.Drawing.Imaging.ImageAttributes(); a.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY); return a; }
+    Rectangle TelaDoDock() { var t = Tamanho(); var px = new Size((int)Math.Ceiling(t.Width * E), (int)Math.Ceiling(t.Height * E)); return new(Posicao(px), px); }
+
+    void PedirFoto()                                                                  // some só das capturas de tela por um instante e fotografa
+    {
+        if (!IsHandleCreated || !Visible || foto.Enabled || c.T.Vidro == 0) return;
+        SetWindowDisplayAffinity(Handle, 0x11); foto.Start();
+    }
+    void Fotografar()
+    {
+        foto.Stop();
+        try
+        {
+            var tela = TelaDoDock();
+            using var cheia = new Bitmap(tela.Width, tela.Height);
+            using (var g = Graphics.FromImage(cheia)) g.CopyFromScreen(tela.Location, Point.Empty, tela.Size);
+            var p = new Bitmap(Math.Max(4, tela.Width / 28), Math.Max(3, tela.Height / 28));    // quanto menor, mais desfocado
+            using (var g = Graphics.FromImage(p)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear; g.DrawImage(cheia, 0, 0, p.Width, p.Height); }
+            vidro?.Dispose(); vidro = p; vidroDe = tela; vidroIdade = 0;
+        }
+        catch { }
+        SetWindowDisplayAffinity(Handle, 0); Render();
+    }
 
     protected override void Desenhar(RectangleF r)
     {
+        if (c.T.Vidro > 0 && vidro != null)                                           // vidro: o que está atrás, desfocado, por baixo do véu
+            using (var p = Ctx.Caminho(r, RAIO))
+            {
+                var st = c.G.Save(); c.G.SetClip(p);
+                c.G.DrawImage(vidro, Rectangle.Round(r), 0, 0, vidro.Width, vidro.Height, GraphicsUnit.Pixel, espelhar);
+                c.G.Restore(st);
+            }
         c.Ret(r, c.T.Fundo, RAIO);
         if (c.T.Vidro > 0)                                                            // brilho do vidro: claro em cima, some no meio
-            using (var p = Ctx.Caminho(r, RAIO)) using (var b = new System.Drawing.Drawing2D.LinearGradientBrush(r, Color.FromArgb(40, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90f)) c.G.FillPath(b, p);
+            using (var p = Ctx.Caminho(r, RAIO)) using (var b = new System.Drawing.Drawing2D.LinearGradientBrush(r, Color.FromArgb(22, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90f)) c.G.FillPath(b, p);
         c.Borda(RectangleF.Inflate(r, -0.5f, -0.5f), c.T.Borda, RAIO);
         layout.Clear(); float x = PAD;
         foreach (var w in Ativos()) { layout.Add((w, new RectangleF(x, PAD, w.Largura, ALT - 2 * PAD))); x += w.Largura + GAP; }
@@ -161,6 +198,7 @@ class Doca : Camada
         if (W.IsWindowVisible(tray)) W.ShowWindow(tray, 0);                     // o Explorer às vezes mostra de novo
         Bandeja.Manter();
         foreach (var w in Ativos()) try { w.Tick(); } catch { }
+        if (vidro == null || vidroDe != TelaDoDock() || ++vidroIdade >= 60) PedirFoto();   // vidro: nova foto ao mudar de tamanho ou a cada minuto
         Render(); Cfg.Gravar();
         // a cada minuto parado (mouse fora e nada aberto), devolve ao Windows a memória que não está em uso
         if (++segundos % 60 == 0 && c.Mouse.X < -1000 && Application.OpenForms.Count == 1)
