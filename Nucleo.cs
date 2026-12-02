@@ -73,6 +73,11 @@ abstract class Widget
     public virtual void DesenharPainel(Ctx c, RectangleF r) { }
     public virtual void Acao() { }                         // clique quando não há card
     public virtual void Tick() { }                         // a cada segundo, só enquanto está no dock (ou com o card aberto)
+    // arrastar itens de dentro do widget (ex.: reordenar apps fixados); true = o widget cuida do arraste
+    public virtual bool ArrastarItem(PointF p) => false;
+    public virtual void Arrastando(PointF p) { }
+    public virtual void SoltouItem(PointF p, bool fora) { }  // fora = soltou longe do dock
+    public virtual bool Soltar(string[] arquivos, PointF p) => false;   // arquivos arrastados do Explorador para o widget
     protected T Ler<T>(string k, T padrao) => Cfg.Ler(Id + "." + k, padrao);
     protected void Por<T>(string k, T v) => Cfg.Por(Id + "." + k, v);
 

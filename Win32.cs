@@ -60,6 +60,36 @@ static class W
     [DllImport("kernel32")] public static extern bool GlobalMemoryStatusEx(ref MEMSTATUS m);
     [DllImport("shell32")] public static extern nint SHAppBarMessage(uint m, ref APPBARDATA d);
     [DllImport("kernel32")] public static extern bool SetProcessWorkingSetSize(nint p, nint min, nint max);
+    [DllImport("user32")] public static extern bool RegisterShellHookWindow(nint h);
+    [DllImport("kernel32")] public static extern bool TerminateProcess(nint p, uint codigo);
+
+    // Miniatura ao vivo de uma janela, desenhada pelo próprio Windows (DWM) — não gasta memória no dock.
+    [StructLayout(LayoutKind.Sequential)] public struct THUMB { public uint flags; public RECT dest, src; public byte opacidade; public int visivel, soCliente; }
+    [DllImport("dwmapi")] public static extern int DwmRegisterThumbnail(nint destino, nint origem, out nint id);
+    [DllImport("dwmapi")] public static extern int DwmUnregisterThumbnail(nint id);
+    [DllImport("dwmapi")] public static extern int DwmUpdateThumbnailProperties(nint id, ref THUMB p);
+    [DllImport("dwmapi")] public static extern int DwmQueryThumbnailSourceSize(nint id, out Size s);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct SHFILEINFO { public nint icone; public int i; public uint attr; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string nome; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string tipo; }
+    [DllImport("shell32", CharSet = CharSet.Unicode)] public static extern nint SHGetFileInfo(string p, uint attr, ref SHFILEINFO i, int tam, uint f);
+    [DllImport("user32")] public static extern bool DestroyIcon(nint h);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct SHFILEOP { public nint hwnd; public uint func; public string de, para; public ushort flags; public int abortado; public nint mapas; public string titulo; }
+    [DllImport("shell32", CharSet = CharSet.Unicode)] public static extern int SHFileOperation(ref SHFILEOP op);
+
+    // Ícone de qualquer arquivo, pasta ou atalho (o mesmo do Explorador).
+    public static Bitmap IconeDe(string p)
+    {
+        var i = new SHFILEINFO(); W.SHGetFileInfo(p, 0, ref i, Marshal.SizeOf<SHFILEINFO>(), 0x100);   // SHGFI_ICON, grande
+        if (i.icone == 0) return null;
+        using var ic = Icon.FromHandle(i.icone); var b = ic.ToBitmap(); DestroyIcon(i.icone); return b;
+    }
+
+    // Manda arquivos para a Lixeira (dá para desfazer).
+    public static void Reciclar(string[] arquivos)
+    {
+        var op = new SHFILEOP { func = 3, de = string.Join("\0", arquivos) + "\0\0", flags = 0x40 };   // FO_DELETE + FOF_ALLOWUNDO
+        SHFileOperation(ref op);
+    }
 
     public static readonly int TaskbarCreated = RegisterWindowMessage("TaskbarCreated");
 

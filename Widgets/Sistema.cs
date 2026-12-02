@@ -651,6 +651,7 @@ class LixeiraReciclagem : Widget
     public override string Id => "lixeira";
     public override string Nome => "Lixeira";
     public override string Categoria => Cat.Sistema;
+    public override bool Soltar(string[] arquivos, PointF p) { W.Reciclar(arquivos); return true; }   // como no Mac: solte arquivos aqui
     public override string Descricao => "A lixeira num tile; o card mostra quantos itens e quanto espaço ocupam.";
     public override float Largura => 44;
     public override SizeF Painel => new(260, 96);

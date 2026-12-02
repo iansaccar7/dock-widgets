@@ -1,7 +1,8 @@
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 
-// Iniciar + apps fixados + janelas abertas (o papel da barra de tarefas).
+// Iniciar + apps fixados + janelas abertas: o papel da barra de tarefas.
 class Apps : Widget
 {
     public override string Id => "apps";
@@ -12,31 +13,38 @@ class Apps : Widget
     public override bool Cartao => false;                                       // ícones soltos no dock, como na barra
     const float CEL = 40, ICO = 30, MAX = 46;                                   // como no Mac: perto do mouse o ícone cresce até 46
 
-    record Grupo(string Exe, string Nome, string Abrir, List<(nint h, string t)> Js);
-    List<(string nome, string alvo, string lnk)> fixados;
+    // Chave = exe que junta as janelas; Abrir = o que o clique abre (atalho, exe, pasta ou arquivo)
+    record Grupo(string Chave, string Nome, string Abrir, bool Fixo, List<(nint h, string t)> Js);
+    List<string> fixados;                                                       // caminhos fixados no dock (no config)
     List<Grupo> grupos = new();
+    readonly Dictionary<string, string> alvos = new(StringComparer.OrdinalIgnoreCase);   // atalho → exe
     readonly Dictionary<string, Bitmap> icones = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<nint> arredondadas = new();
     float[] escala = [];                                                         // tamanho atual de cada ícone (anima suave)
+    RectangleF area; int sobre = -1; long desde; string arrastado;
+    static readonly Regex Contador = new(@"\((\d{1,4})\)");                     // "(3) WhatsApp", "Telegram (5)"
 
     public override float Largura => CEL * (1 + Math.Max(grupos.Count, 3));
 
     public override void Tick()
     {
-        fixados ??= Fixados();
+        fixados ??= Ler<List<string>>("fixados", null) ?? FixadosDoWindows();
         var abertas = Janelas().GroupBy(j => j.exe, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Select(j => (j.h, j.t)).ToList(), StringComparer.OrdinalIgnoreCase);
         var l = new List<Grupo>();
-        foreach (var f in fixados) { abertas.Remove(f.alvo, out var js); l.Add(new(f.alvo, f.nome, f.lnk, js ?? new())); }
-        foreach (var (exe, js) in abertas) l.Add(new(exe, js[0].t, exe, js));
+        foreach (var f in fixados) { var k = Alvo(f); abertas.Remove(k, out var js); l.Add(new(k, Path.GetFileNameWithoutExtension(f.TrimEnd('\\')), f, true, js ?? new())); }
+        foreach (var (exe, js) in abertas) l.Add(new(exe, js[0].t, exe, false, js));
         grupos = l;
+        Doca.Atencao.Remove(W.GetForegroundWindow());
         // cantos arredondados nas janelas dos outros apps (o Windows não arredonda janelas maximizadas)
         if (arredondadas.Count > 400) arredondadas.Clear();
         foreach (var g in l) foreach (var (h, _) in g.Js) if (!W.IsZoomed(h) && arredondadas.Add(h)) { int v = 2; W.DwmSetWindowAttribute(h, 33, ref v, 4); }
     }
 
+    void Salvar() { Por("fixados", fixados); Tick(); }
+
     public override void Desenhar(Ctx c, RectangleF r)
     {
-        var fg = W.GetForegroundWindow(); int n = grupos.Count + 1;              // 0 = Iniciar
+        area = r; var fg = W.GetForegroundWindow(); int n = grupos.Count + 1;   // 0 = Iniciar
         if (escala.Length != n) escala = Enumerable.Repeat(1f, n).ToArray();
         bool perto = c.Mouse.X >= r.X && c.Mouse.X <= r.Right && c.Mouse.Y >= r.Y - 12 && c.Mouse.Y <= r.Bottom + 12;
         bool anima = false;
@@ -47,20 +55,50 @@ class Apps : Widget
             escala[i] += (alvo - escala[i]) * 0.45f;
             if (Math.Abs(alvo - escala[i]) > 0.01f) anima = true; else escala[i] = alvo;
         }
-        if (anima) c.Pedir();
-        for (int i = 0; i < n; i++)                                              // clique e dica pelas células fixas
+        int h = -1;
+        for (int i = 0; i < n; i++)                                              // cliques pelas células fixas
         {
             var cel = new RectangleF(r.X + CEL * i, r.Y, CEL, r.Height);
-            if (c.Sobre(cel)) c.Dica = i == 0 ? "Iniciar" : grupos[i - 1].Js.Count > 0 ? string.Join("\n", grupos[i - 1].Js.Select(j => j.t)) : grupos[i - 1].Nome;
-            if (c.Clicou(cel)) { if (i == 0) W.Tecla(0x5B); else Clicar(grupos[i - 1]); }
+            if (i == 0)
+            {
+                if (c.Sobre(cel)) c.Dica = "Iniciar";
+                if (c.Clicou(cel)) W.Tecla(0x5B);
+                if (c.Clicou(cel, MouseButtons.Right)) W.Tecla(0x5B, 0x58);     // menu rápido do Windows (Win+X)
+                continue;
+            }
+            var g = grupos[i - 1];
+            if (c.Sobre(cel)) { if (g.Js.Count == 0) c.Dica = g.Nome; else h = i; }
+            if (c.Clicou(cel)) Clicar(g);
+            if (c.Clicou(cel, MouseButtons.Middle)) W.Abrir(g.Abrir);            // clique do meio: outra janela
+            if (c.Clicou(cel, MouseButtons.Right)) { PreviaJanelas.Fechar0(); Menu(g); }
         }
+        if (h != sobre) { sobre = h; desde = Environment.TickCount64; }          // parou o mouse num app aberto: prévia das janelas
+        if (sobre > 0 && c.J != null && arrastado == null && PreviaJanelas.Chave != grupos[sobre - 1].Chave)
+        {
+            if (Environment.TickCount64 - desde < 450) anima = true;
+            else
+            {
+                var cel = new RectangleF(r.X + CEL * sobre, r.Y, CEL, r.Height); float e = c.Escala;
+                PreviaJanelas.Mostrar(grupos[sobre - 1].Chave, grupos[sobre - 1].Js, new Rectangle(c.J.Left + (int)(cel.X * e), c.J.Top + (int)(cel.Y * e), (int)(cel.Width * e), (int)(cel.Height * e)));
+            }
+        }
+        if (anima) c.Pedir();
         foreach (int i in Enumerable.Range(0, n).OrderBy(i => escala[i]))      // os maiores por cima
         {
             float sz = ICO * escala[i], cx = r.X + CEL * i + CEL / 2;
             var s = new RectangleF(cx - sz / 2, r.Bottom - 8 - sz, sz, sz);     // cresce para cima, apoiado embaixo
-            if (i == 0) Iniciar(c, s); else c.G.DrawImage(Icone(grupos[i - 1].Exe, c.Escala), s);
-            if (i > 0 && grupos[i - 1].Js.Count > 0)                             // ponto azul: aberto (mais largo: em foco)
-            { float w = grupos[i - 1].Js.Exists(j => j.h == fg) ? 9 : 3.4f; c.Ret(new RectangleF(cx - w / 2, r.Bottom - 4.5f, w, 3.2f), Ctx.Azul, 1.6f); }
+            if (i == 0) { Iniciar(c, s); continue; }
+            var g = grupos[i - 1];
+            if (g.Js.Exists(j => Doca.Atencao.Contains(j.h))) c.Ret(RectangleF.Inflate(s, 3, 3), Color.FromArgb(150, 255, 159, 10), sz * 0.3f);   // pede atenção
+            c.G.DrawImage(Icone(g, c.Escala), s);
+            if (g.Js.Count > 0)                                                  // ponto azul: aberto (mais largo: em foco)
+            { float w = g.Js.Exists(j => j.h == fg) ? 9 : 3.4f; c.Ret(new RectangleF(cx - w / 2, r.Bottom - 4.5f, w, 3.2f), Ctx.Azul, 1.6f); }
+            int nl = g.Js.Max(j => Contador.Match(j.t) is { Success: true } m ? int.Parse(m.Groups[1].Value) : 0);   // não lidas, pelo título
+            if (nl > 0)
+            {
+                var txt = nl > 99 ? "99+" : nl.ToString(); float bw = Math.Max(15, c.Medir(txt, 9.5f, P.Negrito).Width + 8);
+                var b = new RectangleF(s.Right - bw + 4, s.Y - 4, bw, 15); c.Ret(b, Ctx.Vermelho, 7.5f); c.Texto(txt, b, 9.5f, Color.White, P.Negrito);
+            }
         }
     }
 
@@ -74,6 +112,7 @@ class Apps : Widget
 
     static void Clicar(Grupo g)
     {
+        PreviaJanelas.Fechar0();
         if (g.Js.Count == 0 || Control.ModifierKeys == Keys.Shift) { W.Abrir(g.Abrir); return; }   // Shift+clique abre outra janela
         var fg = W.GetForegroundWindow(); int i = g.Js.FindIndex(j => j.h == fg);
         if (i >= 0 && g.Js.Count == 1) { W.ShowWindow(fg, 6); return; }                       // já está na frente: minimiza
@@ -82,28 +121,79 @@ class Apps : Widget
         W.SetForegroundWindow(h);
     }
 
-    Bitmap Icone(string p, float escala)
+    void Menu(Grupo g)                                                           // clique direito, como na barra do Windows
     {
+        var l = new List<(string, string, Action)> { ("Nova janela", "", () => W.Abrir(g.Abrir)) };
+        l.Add(g.Fixo ? ("Desafixar do dock", "", () => { fixados.Remove(g.Abrir); Salvar(); }) : ("Fixar no dock", "", () => { fixados.Add(g.Chave); Salvar(); }));
+        if (File.Exists(g.Chave) || Directory.Exists(g.Abrir)) l.Add(("Abrir local do arquivo", "", () => W.Abrir("explorer.exe", $"/select,\"{(File.Exists(g.Chave) ? g.Chave : g.Abrir)}\"")));
+        if (g.Js.Count > 0)
+        {
+            l.Add((g.Js.Count > 1 ? "Fechar todas as janelas" : "Fechar janela", "", () => g.Js.ForEach(j => W.PostMessage(j.h, 0x10, 0, 0))));
+            l.Add(("Finalizar tarefa", "", () => Finalizar(g)));
+        }
+        MenuDock.Mostrar(Cursor.Position, l.ToArray());
+    }
+
+    static void Finalizar(Grupo g)                                               // para app travado: encerra o processo
+    {
+        foreach (var pid in g.Js.Select(j => { W.GetWindowThreadProcessId(j.h, out uint p); return p; }).Distinct())
+        { var h = W.OpenProcess(0x1, false, pid); if (h != 0) { W.TerminateProcess(h, 1); W.CloseHandle(h); } }
+    }
+
+    // ---- arrastar: reordenar fixados; soltar longe do dock tira; arquivos/apps do Explorador fixam ----
+    int Indice(PointF p) => p.X < area.X || p.X >= area.Right ? -1 : (int)((p.X - area.X) / CEL);
+    public override bool ArrastarItem(PointF p)
+    {
+        int i = Indice(p); if (i < 1 || i > grupos.Count) return false;          // Iniciar ou vazio: o dock move o widget inteiro
+        arrastado = grupos[i - 1].Fixo ? grupos[i - 1].Abrir : null; PreviaJanelas.Fechar0(); return true;
+    }
+    public override void Arrastando(PointF p)
+    {
+        int i = Indice(p) - 1, de = arrastado == null ? -1 : fixados.IndexOf(arrastado);
+        if (de < 0 || i < 0 || i >= fixados.Count || i == de) return;
+        fixados.RemoveAt(de); fixados.Insert(i, arrastado); Salvar();
+    }
+    public override void SoltouItem(PointF p, bool fora) { if (fora && arrastado != null) { fixados.Remove(arrastado); Salvar(); } arrastado = null; }
+    public override bool Soltar(string[] arquivos, PointF p)
+    {
+        fixados ??= new(); int pos = Math.Clamp(Indice(p) - 1, 0, fixados.Count);
+        foreach (var a in arquivos) if (!fixados.Contains(a, StringComparer.OrdinalIgnoreCase)) fixados.Insert(pos++, a);
+        Salvar(); return true;
+    }
+
+    string Alvo(string f)                                                        // atalho → exe de destino (para juntar as janelas)
+    {
+        if (!f.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return f;
+        if (!alvos.TryGetValue(f, out var a))
+        {
+            try
+            {
+                var t = Type.GetTypeFromProgID("WScript.Shell"); var sh = Activator.CreateInstance(t);
+                var lnk = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, [f]);
+                a = lnk.GetType().InvokeMember("TargetPath", BindingFlags.GetProperty, null, lnk, null) as string;
+            }
+            catch { }
+            alvos[f] = a = File.Exists(a) ? a : f;
+        }
+        return a;
+    }
+
+    Bitmap Icone(Grupo g, float escala)
+    {
+        var p = g.Chave.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(g.Chave) ? g.Chave : g.Abrir;
         if (!icones.TryGetValue(p, out var b))
         {
-            try { using var ic = Icon.ExtractIcon(p, 0, (int)(MAX * escala)) ?? Icon.ExtractAssociatedIcon(p); b = ic.ToBitmap(); }   // no tamanho máximo: nítido quando aumenta
-            catch { b = SystemIcons.Application.ToBitmap(); }
+            try { if (p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) { using var ic = Icon.ExtractIcon(p, 0, (int)(MAX * escala)); b = ic?.ToBitmap(); } } catch { }   // no tamanho máximo: nítido quando aumenta
+            b ??= W.IconeDe(p) ?? SystemIcons.Application.ToBitmap();                                   // pastas, arquivos e atalhos
             icones[p] = b;
         }
         return b;
     }
 
-    static List<(string, string, string)> Fixados()
+    static List<string> FixadosDoWindows()                                       // na primeira vez, os fixados da barra do Windows
     {
         var dir = Environment.ExpandEnvironmentVariables(@"%AppData%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
-        if (!Directory.Exists(dir)) return new();
-        var t = Type.GetTypeFromProgID("WScript.Shell"); var sh = Activator.CreateInstance(t);
-        return Directory.GetFiles(dir, "*.lnk").Select(f =>
-        {
-            var lnk = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, [f]);
-            var alvo = lnk.GetType().InvokeMember("TargetPath", BindingFlags.GetProperty, null, lnk, null) as string;
-            return (Path.GetFileNameWithoutExtension(f), File.Exists(alvo) ? alvo : f, f);
-        }).ToList();
+        return Directory.Exists(dir) ? Directory.GetFiles(dir, "*.lnk").ToList() : new();
     }
 
     static List<(nint h, string t, string exe)> Janelas()
@@ -121,6 +211,60 @@ class Apps : Widget
             return true;
         }, 0);
         return l;
+    }
+}
+
+// Prévia ao vivo das janelas de um app (miniaturas desenhadas pelo próprio Windows), ao parar o mouse sobre o ícone.
+class PreviaJanelas : Camada
+{
+    static PreviaJanelas atual;
+    public static string Chave => atual?.chave;
+    readonly string chave; readonly List<(nint h, string t)> js; readonly Rectangle ancora; readonly nint[] mini;
+    readonly System.Windows.Forms.Timer vigia = new() { Interval = 150 };
+    const float TW = 210, TH = 128, TOPO = 24, M = 10;
+
+    public static void Mostrar(string chave, List<(nint, string)> js, Rectangle ancora) { Fechar0(); atual = new(chave, js.Take(6).ToList(), ancora); atual.Show(); }
+    public static void Fechar0() { if (atual != null && !atual.IsDisposed) atual.Close(); atual = null; }
+    PreviaJanelas(string k, List<(nint, string)> j, Rectangle a) { chave = k; js = j; ancora = a; mini = new nint[j.Count]; vigia.Tick += (_, _) => Vigiar(); }
+
+    protected override bool SemFoco => true;
+    protected override SizeF Tamanho() => new(M + js.Count * (TW + M), TOPO + TH + 2 * M);
+    protected override Point Posicao(Size px)
+    {
+        var s = Screen.PrimaryScreen.Bounds; int g = (int)(8 * E);
+        int x = Math.Clamp(ancora.X + ancora.Width / 2 - px.Width / 2, s.Left + g, s.Right - px.Width - g);
+        return new(x, Cfg.D.Topo ? ancora.Bottom + 3 * g : ancora.Top - px.Height - 3 * g);
+    }
+    protected override void Desenhar(RectangleF r)
+    {
+        c.Ret(r, c.T.Painel, 14); c.Borda(RectangleF.Inflate(r, -0.5f, -0.5f), c.T.Borda, 14);
+        for (int i = 0; i < js.Count; i++)
+        {
+            var q = new RectangleF(M + i * (TW + M), M, TW, TOPO + TH); var (h, t) = js[i];
+            if (c.Sobre(q)) c.Ret(RectangleF.Inflate(q, 4, 4), c.T.Hover, 10);
+            c.Texto(t, new RectangleF(q.X + 2, q.Y, TW - 26, 18), 12, null, P.Semi, Al.Ini);
+            var x = new RectangleF(q.Right - 20, q.Y - 1, 20, 20);
+            if (c.Botao(x, "Fechar janela", 10)) { W.PostMessage(h, 0x10, 0, 0); Fechar(); }
+            c.Icone("", x, 10);
+            var a = new RectangleF(q.X, q.Y + TOPO, TW, TH);
+            if (c.Clicou(a)) { if (W.IsIconic(h)) W.ShowWindow(h, 9); W.SetForegroundWindow(h); Fechar(); }
+            Miniatura(i, h, a);
+        }
+    }
+    void Miniatura(int i, nint h, RectangleF a)                                  // posiciona a miniatura do Windows, mantendo a proporção
+    {
+        if (!IsHandleCreated || (mini[i] == 0 && W.DwmRegisterThumbnail(Handle, h, out mini[i]) != 0)) return;
+        W.DwmQueryThumbnailSourceSize(mini[i], out var s); if (s.Width <= 0 || s.Height <= 0) return;
+        float k = Math.Min(a.Width / s.Width, a.Height / s.Height), w = s.Width * k, hh = s.Height * k, x = a.X + (a.Width - w) / 2, y = a.Y + (a.Height - hh) / 2;
+        var p = new W.THUMB { flags = 1 | 4 | 8, dest = new W.RECT { L = (int)(x * E), T = (int)(y * E), R = (int)((x + w) * E), B = (int)((y + hh) * E) }, opacidade = 255, visivel = 1 };
+        W.DwmUpdateThumbnailProperties(mini[i], ref p);
+    }
+    void Vigiar() { if (!Rectangle.Union(Bounds, ancora).Contains(Cursor.Position)) Fechar0(); }   // fecha quando o mouse sai do ícone e da prévia
+    protected override void OnShown(EventArgs e) { base.OnShown(e); vigia.Start(); }
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        vigia.Dispose(); foreach (var m in mini) if (m != 0) W.DwmUnregisterThumbnail(m);
+        if (atual == this) atual = null; base.OnFormClosed(e);
     }
 }
 

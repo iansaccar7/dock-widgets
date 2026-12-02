@@ -5,7 +5,9 @@ class Doca : Camada
     const int WM_APPBAR = 0x0400 + 77;
     readonly List<(Widget w, RectangleF q)> layout = new();
     readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
-    nint me, tray; int estadoOriginal, idxDown = -1; bool restaurado, arrastando, movendo; PointF? pDown;
+    nint me, tray; int estadoOriginal, idxDown = -1; bool restaurado, arrastando, movendo; PointF? pDown; Widget item;
+    public static readonly HashSet<nint> Atencao = new();                         // janelas piscando (pedindo atenção)
+    static readonly int SHELLHOOK = W.RegisterWindowMessage("SHELLHOOK");
     Painel painel;
 
     public Doca()
@@ -114,7 +116,12 @@ class Doca : Camada
         base.OnMouseMove(e);
         if (e.Button != MouseButtons.Left || pDown is not PointF d) return;
         var m = new PointF(e.X / E, e.Y / E);
-        if (!arrastando && !movendo && Math.Abs(m.X - d.X) + Math.Abs(m.Y - d.Y) > 8) { if (idxDown >= 0) arrastando = true; else movendo = true; }
+        if (!arrastando && !movendo && item == null && Math.Abs(m.X - d.X) + Math.Abs(m.Y - d.Y) > 8)
+        {
+            if (idxDown >= 0 && layout[idxDown].w.ArrastarItem(d)) item = layout[idxDown].w;   // o widget arrasta o próprio item
+            else if (idxDown >= 0) arrastando = true; else movendo = true;
+        }
+        if (item != null) { item.Arrastando(m); Render(); return; }
         if (!arrastando) return;
         int alvo = idxDown;
         if (idxDown + 1 < layout.Count && m.X > layout[idxDown + 1].q.X + layout[idxDown + 1].q.Width / 2) alvo = idxDown + 1;
@@ -126,12 +133,32 @@ class Doca : Camada
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        if (item != null)                                                             // soltou um item: longe do dock = tirar
+        {
+            var m = new PointF(e.X / E, e.Y / E);
+            item.SoltouItem(m, m.Y < -40 || m.Y > ALT + 40); item = null; pDown = null; Cfg.Salvar(); Render(); return;
+        }
         if (arrastando || movendo)
         {
             if (movendo) { Cfg.D.Topo = Cursor.Position.Y < Screen.PrimaryScreen.Bounds.Height / 2; Reservar(); }
             arrastando = movendo = false; pDown = null; Cfg.Salvar(); Render(); return;
         }
         pDown = null; base.OnMouseUp(e);
+    }
+
+    // ---------- arquivos e apps arrastados do Explorador (Apps fixa; Lixeira recicla) ----------
+    (Widget w, PointF p) SobArraste(DragEventArgs e)
+    {
+        var p = PointToClient(new Point(e.X, e.Y)); var q = new PointF(p.X / E, p.Y / E);
+        int i = layout.FindIndex(l => l.q.Contains(q)); return (i >= 0 ? layout[i].w : null, q);
+    }
+    protected override void OnDragEnter(DragEventArgs e) { base.OnDragEnter(e); OnDragOver(e); }
+    protected override void OnDragOver(DragEventArgs e)
+    { base.OnDragOver(e); e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) && SobArraste(e).w != null ? DragDropEffects.Link : DragDropEffects.None; }
+    protected override void OnDragDrop(DragEventArgs e)
+    {
+        base.OnDragDrop(e); var (w, p) = SobArraste(e);
+        if (w != null && e.Data.GetData(DataFormats.FileDrop) is string[] a) try { if (w.Soltar(a, p)) { Cfg.Salvar(); Render(); } } catch { }
     }
 
     // ---------- barra do Windows / AppBar ----------
@@ -142,6 +169,8 @@ class Doca : Camada
     {
         base.OnLoad(e);
         me = Handle;
+        W.RegisterShellHookWindow(me);                                                // avisos de janelas: piscar, ativar, fechar
+        AllowDrop = true;                                                             // arrastar arquivos e apps para o dock
         tray = W.FindWindow("Shell_TrayWnd", null);
         var d = Abd(tray);
         // se a última sessão não devolveu a barra (ex.: PC desligado com o dock aberto), usa o estado guardado, não o atual
@@ -189,6 +218,12 @@ class Doca : Camada
         if (m.Msg == WM_APPBAR && m.WParam == 1 || m.Msg == 0x7E) Reservar();   // ABN_POSCHANGED / mudança de resolução
         if (m.Msg == WM_APPBAR && m.WParam == 2) W.ShowWindow(Handle, m.LParam != 0 ? 0 : 4); // tela cheia: some e volta
         if (m.Msg == W.TaskbarCreated && me != 0 && !restaurado) OcultarBarra();  // Explorer reiniciou
+        if (m.Msg == SHELLHOOK)                                                       // app piscando na barra: pede atenção; ativado: para
+        {
+            int cod = (int)m.WParam;
+            if (cod == 0x8006) Atencao.Add(m.LParam); else if (cod is 4 or 0x8004 or 2) Atencao.Remove(m.LParam);
+            if (cod is 0x8006 or 4 or 0x8004) Pedir();
+        }
         if (m.Msg == 0x16 && m.WParam != 0) RestaurarBarra();                      // Windows desligando: devolve a barra antes
         base.WndProc(ref m);
     }
