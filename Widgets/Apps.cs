@@ -11,7 +11,8 @@ class Apps : Widget
     public override string Descricao => "Iniciar, seus apps fixados e todas as janelas abertas.";
     public override bool RealceProprio => true;
     public override bool Cartao => false;                                       // ícones soltos no dock, como na barra
-    const float CEL = 40, ICO = 30, MAX = 46;                                   // como no Mac: perto do mouse o ícone cresce até 46
+    float CEL = 40, ICO = 30, MAX = 46, VEL = 0.45f; bool iniciar = true; string indicador = "ponto";   // Configurações > Dock
+    int ini => iniciar ? 0 : 1;                                                  // 1 = botão Iniciar escondido
 
     // Chave = exe que junta as janelas; Abrir = o que o clique abre (atalho, exe, pasta ou arquivo)
     record Grupo(string Chave, string Nome, string Abrir, bool Fixo, List<(nint h, string t)> Js);
@@ -25,11 +26,13 @@ class Apps : Widget
     RectangleF area; int sobre = -1; long desde; string arrastado;
     static readonly Regex Contador = new(@"\((\d{1,4})\)");                     // "(3) WhatsApp", "Telegram (5)"
 
-    public override float Largura => CEL * (1 + Math.Max(grupos.Count, 3));
+    public override float Largura => CEL * (1 - ini + Math.Max(grupos.Count, 3));
 
     public override void Tick()
     {
         fixados ??= Ler<List<string>>("fixados", null) ?? FixadosDoWindows();
+        ICO = Cfg.Ler("dock.iconeTam", 30f); CEL = ICO + 10; MAX = ICO * Cfg.Ler("dock.aumentoFator", 1.53f); VEL = Cfg.Ler("dock.aumentoVel", 0.45f);
+        iniciar = Cfg.Ler("dock.iniciar", true); indicador = Cfg.Ler("dock.indicador", "ponto");
         var abertas = Janelas().GroupBy(j => j.exe, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Select(j => (j.h, j.t)).ToList(), StringComparer.OrdinalIgnoreCase);
         var l = new List<Grupo>();
         foreach (var f in fixados) { var k = Alvo(f); abertas.Remove(k, out var js); l.Add(new(k, Path.GetFileNameWithoutExtension(f.TrimEnd('\\')), f, true, js ?? new())); }
@@ -49,17 +52,17 @@ class Apps : Widget
         if (escala.Length != n) escala = Enumerable.Repeat(1f, n).ToArray();
         bool perto = c.Mouse.X >= r.X && c.Mouse.X <= r.Right && c.Mouse.Y >= r.Y - 12 && c.Mouse.Y <= r.Bottom + 12;
         bool anima = false;
-        for (int i = 0; i < n; i++)                                              // aumento estilo Mac, com transição suave
+        for (int i = ini; i < n; i++)                                            // aumento estilo Mac, com transição suave
         {
-            float d = Math.Abs(c.Mouse.X - (r.X + CEL * i + CEL / 2)), t = perto ? Math.Max(0, 1 - d / (CEL * 2.4f)) : 0;
+            float d = Math.Abs(c.Mouse.X - (r.X + CEL * (i - ini) + CEL / 2)), t = perto ? Math.Max(0, 1 - d / (CEL * 2.4f)) : 0;
             float alvo = 1 + (MAX / ICO - 1) * t * t * (3 - 2 * t);
-            escala[i] += (alvo - escala[i]) * 0.45f;
+            escala[i] += (alvo - escala[i]) * VEL;
             if (Math.Abs(alvo - escala[i]) > 0.01f) anima = true; else escala[i] = alvo;
         }
         int h = -1;
-        for (int i = 0; i < n; i++)                                              // cliques pelas células fixas
+        for (int i = ini; i < n; i++)                                            // cliques pelas células fixas
         {
-            var cel = new RectangleF(r.X + CEL * i, r.Y, CEL, r.Height);
+            var cel = new RectangleF(r.X + CEL * (i - ini), r.Y, CEL, r.Height);
             if (i == 0)
             {
                 if (c.Sobre(cel)) c.Dica = "Iniciar";
@@ -79,21 +82,24 @@ class Apps : Widget
             if (Environment.TickCount64 - desde < 450) anima = true;
             else
             {
-                var cel = new RectangleF(r.X + CEL * sobre, r.Y, CEL, r.Height); float e = c.Escala;
+                var cel = new RectangleF(r.X + CEL * (sobre - ini), r.Y, CEL, r.Height); float e = c.Escala;
                 PreviaJanelas.Mostrar(grupos[sobre - 1].Chave, grupos[sobre - 1].Js, new Rectangle(c.J.Left + (int)(cel.X * e), c.J.Top + (int)(cel.Y * e), (int)(cel.Width * e), (int)(cel.Height * e)));
             }
         }
         if (anima) c.Pedir();
-        foreach (int i in Enumerable.Range(0, n).OrderBy(i => escala[i]))      // os maiores por cima
+        foreach (int i in Enumerable.Range(ini, n - ini).OrderBy(i => escala[i]))      // os maiores por cima
         {
-            float sz = ICO * escala[i], cx = r.X + CEL * i + CEL / 2;
+            float sz = ICO * escala[i], cx = r.X + CEL * (i - ini) + CEL / 2;
             var s = new RectangleF(cx - sz / 2, r.Bottom - 8 - sz, sz, sz);     // cresce para cima, apoiado embaixo
             if (i == 0) { Iniciar(c, s); continue; }
             var g = grupos[i - 1];
             if (g.Js.Exists(j => Doca.Atencao.Contains(j.h))) c.Ret(RectangleF.Inflate(s, 3, 3), Color.FromArgb(150, 255, 159, 10), sz * 0.3f);   // pede atenção
             c.G.DrawImage(Icone(g, c.Escala), s);
             if (g.Js.Count > 0)                                                  // ponto azul: aberto (mais largo: em foco)
-            { float w = g.Js.Exists(j => j.h == fg) ? 9 : 3.4f; c.Ret(new RectangleF(cx - w / 2, r.Bottom - 4.5f, w, 3.2f), Ctx.Azul, 1.6f); }
+            {
+                bool foco = g.Js.Exists(j => j.h == fg); float w = indicador == "linha" ? sz * (foco ? 0.7f : 0.4f) : indicador == "pontoGrande" ? (foco ? 11 : 5) : (foco ? 9 : 3.4f), a = indicador == "pontoGrande" ? 5 : 3.2f;
+                c.Ret(new RectangleF(cx - w / 2, r.Bottom - 2.5f - a, w, a), c.T.Destaque.GetBrightness() > 0.85f ? Ctx.Azul : c.T.Destaque, a / 2);   // indicador: ponto, ponto grande ou linha
+            }
             int nl = g.Js.Max(j => Contador.Match(j.t) is { Success: true } m ? int.Parse(m.Groups[1].Value) : 0);   // não lidas, pelo título
             if (nl > 0)
             {
@@ -143,7 +149,7 @@ class Apps : Widget
     }
 
     // ---- arrastar: reordenar fixados; soltar longe do dock tira; arquivos/apps do Explorador fixam ----
-    int Indice(PointF p) => p.X < area.X || p.X >= area.Right ? -1 : (int)((p.X - area.X) / CEL);
+    int Indice(PointF p) => p.X < area.X || p.X >= area.Right ? -1 : (int)((p.X - area.X) / CEL) + ini;
     public override bool ArrastarItem(PointF p)
     {
         int i = Indice(p); if (i < 1 || i > grupos.Count) return false;          // Iniciar ou vazio: o dock move o widget inteiro

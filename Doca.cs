@@ -1,7 +1,10 @@
 class Doca : Camada
 {
     public static Doca Atual;
-    const float ALT = 68, PAD = 12, GAP = 6, MARGEM = 8, RAIO = 24;           // mais alta, como o dock do Mac (widgets continuam com 44)
+    const float ALT = 68, PAD = 12;                                              // mais alta, como o dock do Mac (widgets continuam com 44)
+    static float GAP = 6, MARGEM = 8, RAIO = 24; static bool travado;             // ajustáveis em Configurações > Dock
+    static void LerAjustes() { GAP = Cfg.Ler("dock.espaco", 6f); MARGEM = Cfg.Ler("dock.distancia", 8f); RAIO = Cfg.Ler("dock.raio", 24f); travado = Cfg.Ler("dock.travar", false); }
+    static readonly HashSet<string> ContaEmJogo = ["tempo_tela", "linha_do_dia", "pomodoro", "timer", "cronometro", "automacoes"];   // seguem contando em tela cheia
     const int WM_APPBAR = 0x0400 + 77;
     readonly List<(Widget w, RectangleF q)> layout = new();
     readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
@@ -12,7 +15,7 @@ class Doca : Camada
 
     public Doca()
     {
-        Atual = this; Text = "Dock";
+        Atual = this; Text = "Dock"; LerAjustes();
         timer.Tick += (_, _) => Tick();
         foto.Tick += (_, _) => Fotografar();
     }
@@ -27,7 +30,7 @@ class Doca : Camada
     }
 
     // aplica tema/tamanho/posição depois de mudar as configurações
-    public void Atualizar() { AplicarVidro(); Reservar(); EsquecerVidro(); Render(); }
+    public void Atualizar() { LerAjustes(); AplicarVidro(); Reservar(); EsquecerVidro(); Render(); }
 
     // Vidro próprio, como o dock do Mac: uma foto da faixa da tela atrás do dock (papel de parede, mesmo animado), reduzida = desfocada.
     // Não usa o desfoque do Windows, que neste PC pinta preto atrás da janela. A foto pega a largura toda da tela, então abrir e fechar
@@ -123,7 +126,7 @@ class Doca : Camada
         base.OnMouseMove(e);
         if (e.Button != MouseButtons.Left || pDown is not PointF d) return;
         var m = new PointF(e.X / E, e.Y / E);
-        if (!arrastando && !movendo && item == null && Math.Abs(m.X - d.X) + Math.Abs(m.Y - d.Y) > 8)
+        if (!arrastando && !movendo && item == null && (!travado || Seletor.Aberto) && Math.Abs(m.X - d.X) + Math.Abs(m.Y - d.Y) > 8)
         {
             if (idxDown >= 0 && layout[idxDown].w.ArrastarItem(d)) item = layout[idxDown].w;   // o widget arrasta o próprio item
             else if (idxDown >= 0) arrastando = true; else movendo = true;
@@ -244,7 +247,7 @@ class Doca : Camada
     {
         if (W.IsWindowVisible(tray)) W.ShowWindow(tray, 0);                     // o Explorer às vezes mostra de novo
         Bandeja.Manter();
-        foreach (var w in Ativos()) try { w.Tick(); } catch { }
+        foreach (var w in Ativos()) if (!telaCheia || ContaEmJogo.Contains(w.Id)) try { w.Tick(); } catch { }   // Modo Jogo: só o que conta tempo
         if (vidro == null || faixa != Faixa()) PedirFoto();                           // vidro: nova foto só quando a faixa muda
         Render(); Cfg.Gravar();
         // a cada minuto parado (mouse fora e nada aberto), devolve ao Windows a memória que não está em uso

@@ -405,6 +405,33 @@ class TecladoVirtual : ControlesBotao
     protected override string Glifo => "";
     public override void Acao() => W.Abrir("osk.exe");
 }
+// Mantém o PC e a tela acordados enquanto ligado.
+class ManterAcordado : ControlesBotao
+{
+    public override string Id => "manter_acordado";
+    public override string Nome => "Manter acordado";
+    public override string Descricao => "Impede o PC e a tela de dormirem enquanto ligado.";
+    protected override string Glifo => "";
+    [System.Runtime.InteropServices.DllImport("kernel32")] static extern uint SetThreadExecutionState(uint f);
+    static bool ligado;
+    public override string Dica => "Manter acordado: " + (ligado ? "ligado" : "desligado");
+    public override void Desenhar(Ctx c, RectangleF r) => ControlesUi.Bola(c, r, Glifo, ligado ? c.T.Destaque : null, ligado ? ControlesUi.Contraste(c.T.Destaque) : null);
+    public override void Acao() { ligado = !ligado; SetThreadExecutionState(ligado ? 0x80000003u : 0x80000000u); }   // contínuo + sistema + tela
+}
+// O mesmo que "Exibir > Mostrar ícones da área de trabalho" do Windows.
+class IconesAreaTrabalho : ControlesBotao
+{
+    public override string Id => "icones_area";
+    public override string Nome => "Ícones da área de trabalho";
+    public override string Descricao => "Mostra ou esconde os ícones da área de trabalho.";
+    protected override string Glifo => "";
+    public override void Acao()
+    {
+        nint v = 0;
+        W.EnumWindows((h, _) => (v = W.FindWindowEx(h, 0, "SHELLDLL_DefView", null)) == 0, 0);
+        if (v != 0) W.PostMessage(v, 0x111, 0x7402, 0);             // WM_COMMAND do Explorador que alterna os ícones
+    }
+}
 // Três círculos coloridos: tela inteira (Win+PrtScn), região (Ferramenta de Captura) e janela ativa (Alt+PrtScn).
 class CapturaTela : Widget
 {

@@ -15,8 +15,10 @@ record Tema(string Nome, Color Fundo, Color Painel, Color Borda, Color Card, Col
         new("Liquid Glass", Color.FromArgb(125, 22, 22, 25), Color.FromArgb(228, 30, 30, 34), Color.FromArgb(58, 255, 255, 255), Color.FromArgb(14, 255, 255, 255), Color.White, Color.FromArgb(190, 255, 255, 255), Color.White, Color.FromArgb(26, 255, 255, 255), 3),   // vidro escuro esfumaçado
         new("iOS Glass", Color.FromArgb(175, 248, 248, 250), Color.FromArgb(235, 248, 248, 250), Color.FromArgb(140, 255, 255, 255), Color.FromArgb(170, 255, 255, 255), Color.FromArgb(22, 22, 24), Color.FromArgb(92, 92, 98), Color.FromArgb(0, 122, 255), Color.FromArgb(18, 0, 0, 0), 3),
         new("Midnight", Color.FromArgb(242, 9, 12, 28), Color.FromArgb(250, 12, 16, 34), Color.FromArgb(48, 130, 150, 255), Color.FromArgb(255, 20, 26, 50), Color.FromArgb(236, 240, 255), Color.FromArgb(128, 138, 180), Color.FromArgb(110, 140, 255), Color.FromArgb(30, 140, 160, 255), 0),
+        new("Clean", Color.FromArgb(240, 250, 250, 251), Color.FromArgb(252, 250, 250, 251), Color.FromArgb(22, 0, 0, 0), Color.FromArgb(0, 0, 0, 0), Color.FromArgb(24, 24, 27), Color.FromArgb(125, 125, 132), Color.FromArgb(24, 24, 27), Color.FromArgb(14, 0, 0, 0), 0),   // limpo: sem cards, só o conteúdo
     ];
-    public static Tema Atual => Array.Find(Todos, t => t.Nome == Cfg.D.Tema) ?? Todos[0];
+    public static Color? Cor = Cfg.Ler<string>("dock.cor", null) is string s && s != "" ? ColorTranslator.FromHtml(s) : null;   // cor de destaque própria
+    public static Tema Atual { get { var t = Array.Find(Todos, t => t.Nome == Cfg.D.Tema) ?? Todos[0]; return Cor is Color c ? t with { Destaque = c } : t; } }
 }
 
 // ===================== Configuração (%AppData%\Dock\config.json) =====================

@@ -153,20 +153,68 @@ class Ajustes : Janela
     public static volatile string NomeColegas = Cfg.Ler("colegas.nome", Colegas.Limpo(Environment.UserName));
     const string RUN = @"Software\Microsoft\Windows\CurrentVersion\Run";
     protected override SizeF Tamanho() => new(560, 786);
+    int aba;
+
+    // Aba Dock: aparência dos apps e da barra (lido pelo Apps e pela Doca)
+    void DesenharDock(RectangleF r)
+    {
+        float y = 70;
+        void Opcao(string rot, string chave, string[] nomes, float[] vals, float padrao)
+        {
+            float v = Cfg.Ler(chave, padrao);
+            Segmentado(rot, nomes, Array.FindIndex(vals, x => Math.Abs(x - v) < 0.01f), i => { Cfg.Por(chave, vals[i]); Doca.Atual.Atualizar(); }, ref y);
+        }
+        void Chave(string rot, string chave, bool padrao)
+        {
+            bool v = Cfg.Ler(chave, padrao); Rotulo(rot, y + 6);
+            var sw = new RectangleF(r.Right - 74, y, 50, 28);
+            c.Ret(sw, v ? Ctx.Verde : Color.FromArgb(60, c.T.Texto), 14); c.Circulo(new RectangleF(v ? sw.Right - 25 : sw.X + 3, sw.Y + 3, 22, 22), Color.White);
+            if (c.Clicou(sw)) { Cfg.Por(chave, !v); Doca.Atual.Atualizar(); }
+            y += 46;
+        }
+        Opcao("Tamanho dos ícones", "dock.iconeTam", ["Pequeno", "Médio", "Grande"], [26, 30, 34], 30);
+        Opcao("Aumento ao passar o mouse", "dock.aumentoFator", ["Sem", "Médio", "Grande"], [1, 1.53f, 1.8f], 1.53f);
+        Opcao("Velocidade do aumento", "dock.aumentoVel", ["Lenta", "Normal", "Rápida"], [0.25f, 0.45f, 0.7f], 0.45f);
+        string[] ind = ["ponto", "pontoGrande", "linha"];
+        Segmentado("Indicador de app aberto", ["Ponto", "Grande", "Linha"], Array.IndexOf(ind, Cfg.Ler("dock.indicador", "ponto")), i => Cfg.Por("dock.indicador", ind[i]), ref y);
+        Opcao("Distância da borda", "dock.distancia", ["Colado", "Normal", "Alto"], [2, 8, 20], 8);
+        Opcao("Espaço entre widgets", "dock.espaco", ["Junto", "Normal", "Largo"], [3, 6, 12], 6);
+        Opcao("Cantos do dock", "dock.raio", ["Retos", "Normal", "Redondos"], [8, 24, 34], 24);
+        Chave("Mostrar o botão Iniciar", "dock.iniciar", true);
+        Chave("Travar o dock", "dock.travar", false);
+        Rotulo("Cor de destaque", y + 6);
+        string[] cores = ["", "#0A84FF", "#BF5AF2", "#FF375F", "#FF9F0A", "#30D158", "#8E8E93"];
+        var atual = Cfg.Ler("dock.cor", "");
+        for (int i = 0; i < cores.Length; i++)
+        {
+            var q = new RectangleF(r.Right - 24 - (cores.Length - i) * 32, y + 2, 26, 26);
+            if (cores[i] == "") { c.Circulo(q, Tema.Todos.First(t => t.Nome == Cfg.D.Tema).Destaque); c.Texto("A", q, 11, Color.White, P.Negrito); }   // A = a do tema
+            else c.Circulo(q, ColorTranslator.FromHtml(cores[i]));
+            if (cores[i] == atual) c.Borda(RectangleF.Inflate(q, 3, 3), c.T.Texto, 16, 2);
+            if (c.Clicou(q)) { Cfg.Por("dock.cor", cores[i]); Tema.Cor = cores[i] == "" ? null : ColorTranslator.FromHtml(cores[i]); Doca.Atual.Atualizar(); }
+        }
+    }
 
     protected override void Desenhar(RectangleF r)
     {
         Moldura(r, "Configurações");
+        for (int i = 0; i < 2; i++)                                                  // abas: Geral | Dock
+        {
+            var q = new RectangleF(r.Right - 236 + i * 88, 20, 84, 28);
+            c.Ret(q, i == aba ? c.T.Destaque : c.T.Hover, 14); c.Texto(i == 0 ? "Geral" : "Dock", q, 13, i == aba ? c.SobreDestaque : c.T.Texto);
+            if (c.Clicou(q)) aba = i;
+        }
+        if (aba == 1) { DesenharDock(r); return; }
         float y = 70;
         Rotulo("Aparência", y); y += 26;
         for (int i = 0; i < Tema.Todos.Length; i++)
         {
-            var t = Tema.Todos[i]; var q = new RectangleF(24 + i * 103, y, 95, 82); bool sel = t.Nome == Cfg.D.Tema;
+            var t = Tema.Todos[i]; var q = new RectangleF(24 + i * 86, y, 80, 82); bool sel = t.Nome == Cfg.D.Tema;
             c.Ret(q, Color.FromArgb(120, 90, 110, 160), 12);                       // "papel de parede" atrás da amostra
             var dock = new RectangleF(q.X + 10, q.Y + 14, q.Width - 20, 26); c.Ret(dock, t.Fundo, 10); c.Borda(dock, t.Borda, 10);
             c.Ret(new RectangleF(dock.X + 5, dock.Y + 5, 26, 16), t.Card, 5);
             c.Ret(new RectangleF(dock.X + 36, dock.Y + 9, 30, 4), t.Texto, 2); c.Ret(new RectangleF(dock.X + 36, dock.Y + 15, 18, 3), t.Texto2, 2);
-            c.Texto(t.Nome, new RectangleF(q.X, q.Y + 52, q.Width, 20), 12.5f, Color.White, P.Semi);
+            c.Texto(t.Nome, new RectangleF(q.X, q.Y + 52, q.Width, 20), 11.5f, Color.White, P.Semi);
             if (sel) c.Borda(q, c.T.Destaque, 12, 2.5f);
             if (c.Clicou(q)) { Cfg.D.Tema = t.Nome; Cfg.Salvar(); AplicarVidro(); Doca.Atual.Atualizar(); }
         }

@@ -390,12 +390,13 @@ class TemperaturaCpu : Widget
     public override string Categoria => Cat.Sistema;
     public override string Descricao => "Temperatura num medidor, com a carga de CPU e RAM ao lado.";
     public override float Largura => 134;
-    nint h; bool semSensor; float graus = float.NaN; int ocupado;
+    nint h; bool semSensor; float graus = float.NaN; int ocupado; bool fahr = Cfg.Ler("temperatura.f", false);
+    public override void Acao() { fahr = !fahr; Por("f", fahr); }                  // clique troca °C / °F
     [DllImport("advapi32", CharSet = CharSet.Unicode)] static extern int PerfOpenQueryHandle(string maquina, out nint h);
     [DllImport("advapi32")] static extern unsafe int PerfAddCounters(nint h, byte* c, int tam);
     [DllImport("advapi32")] static extern unsafe int PerfQueryCounterData(nint h, byte* b, int tam, out int precisa);
 
-    public override string Dica => !float.IsNaN(graus) ? $"Zona térmica do Windows: {graus:0} °C (pode não ser a temperatura real do núcleo)"
+    public override string Dica => !float.IsNaN(graus) ? $"Zona térmica do Windows: {graus:0} °C / {graus * 9 / 5 + 32:0} °F (pode não ser a do núcleo). Clique troca °C/°F."
         : semSensor ? "Sem leitura: este PC não informa zonas térmicas ao Windows." : "Lendo a temperatura…";
 
     public override void Tick()
@@ -425,7 +426,7 @@ class TemperaturaCpu : Widget
         bool ok = !float.IsNaN(graus);
         SistemaUtil.Arco(c, a, 135, 270, Color.FromArgb(40, c.T.Texto), 2.6f);
         if (ok) SistemaUtil.Arco(c, a, 135, Math.Max(1, 270 * Math.Clamp((graus - 20) / 80, 0, 1)), graus >= 80 ? Ctx.Vermelho : graus >= 60 ? Ctx.Laranja : Ctx.Verde, 2.6f);
-        c.Texto(ok ? $"{graus:0}°" : "—", a with { Y = a.Y - 2 }, 11.5f, null, P.Negrito);
+        c.Texto(ok ? $"{(fahr ? graus * 9 / 5 + 32 : graus):0}°" : "—", a with { Y = a.Y - 2 }, 11.5f, null, P.Negrito);
         c.Texto("CPU", new RectangleF(a.X, a.Bottom - 10, a.Width, 11), 7.5f, c.T.Texto2, P.Semi);
         float x = r.X + 50, w = r.Right - x - 10;
         Par(c, new RectangleF(x, r.Y + 7, w, 15), "CPU", SistemaCarga.Cpu);
