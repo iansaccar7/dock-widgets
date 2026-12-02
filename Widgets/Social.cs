@@ -277,13 +277,16 @@ class SocialPapeis : Widget
     public override string Id => "papeis_de_parede";
     public override string Nome => "Galeria de papéis de parede";
     public override string Categoria => Cat.Online;
-    public override string Descricao => "Imagens do dia do Bing e da sua pasta Imagens: um clique vira papel de parede.";
+    public override string Descricao => "Imagens do dia do Bing e da sua pasta Imagens: um clique vira papel de parede, ou troca sozinho todo dia ou toda semana.";
     public override float Largura => 44;
-    public override SizeF Painel => new(360, 318);
+    public override SizeF Painel => new(360, 354);
     SocialImg[] bing = [], minhas = []; Bitmap atual, sugerida; string atualArq, status; int pag, ocupado; DateTime prox;
+    int Dias => Ler("auto", 0);                                                // troca sozinho: 0 nunca, 1 todo dia, 7 toda semana
+    int Fonte => Ler("fonte", 0);                                              // 0 todas, 1 só Bing, 2 só suas imagens
 
     public override void Tick()
     {
+        if (Dias > 0 && ocupado == 0 && DateTime.Today >= new DateTime(Ler("ultima", 0L)).Date.AddDays(Dias)) Trocar();   // só quando chega a hora
         if (DateTime.Now < prox || Interlocked.Exchange(ref ocupado, 1) == 1) return;
         prox = DateTime.Now.AddMinutes(30);
         Task.Run(async () => { try { await Carregar(); } catch { } ocupado = 0; });
@@ -357,6 +360,15 @@ class SocialPapeis : Widget
         return b;
     }
 
+    // Sorteia outra imagem da fonte escolhida (no Bing, a do dia primeiro); espera as listas carregarem.
+    void Trocar()
+    {
+        var l = (Fonte switch { 1 => bing, 2 => minhas, _ => [.. bing, .. minhas] }).Where(i => !string.Equals(i.Arq, atualArq, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (l.Length == 0) return;
+        Por("ultima", DateTime.Now.Ticks);
+        Definir(Fonte == 1 && l.Contains(bing[0]) ? bing[0] : l[Random.Shared.Next(l.Length)]);
+    }
+
     void Definir(SocialImg i)
     {
         status = "Aplicando…";
@@ -403,6 +415,21 @@ class SocialPapeis : Widget
             c.Texto($"{pag + 1}/{n}", new RectangleF(a.Right, a.Y, p.X - a.Right, 20), 11, c.T.Texto2);
         }
         Grade(c, minhas, pag * 8, g, "Suas imagens", "Nenhuma imagem na pasta Imagens", ref dica);
+
+        float x = r.X, y = g.Bottom + 6;                                         // troca sozinho: nunca / todo dia / toda semana, de onde
+        c.Icone("", new RectangleF(x, y, 18, 26), 12, c.T.Texto2); x += 22;
+        if (c.Sobre(new RectangleF(r.X, y, 18, 26))) dica = "Trocar o papel de parede sozinho";
+        foreach (var (s, d) in new[] { ("Nunca", 0), ("Todo dia", 1), ("Toda semana", 7) })
+        {
+            var q = new RectangleF(x, y, c.Medir(s, 11.5f, P.Semi).Width + 18, 26); x = q.Right + 4; bool sel = Dias == d;
+            c.Ret(q, sel ? c.T.Destaque : Color.FromArgb(22, c.T.Texto), 13);
+            if (!sel && c.Botao(q, null, 13)) { Por("auto", d); Por("ultima", DateTime.Now.Ticks); }   // a primeira troca é no próximo dia/semana
+            c.Texto(s, q, 11.5f, sel ? c.SobreDestaque : c.T.Texto, P.Semi);
+        }
+        var f = new RectangleF(x + 4, y, r.Right - x - 4, 26); c.Ret(f, Color.FromArgb(22, c.T.Texto), 13);
+        if (c.Botao(f, null, 13)) Por("fonte", (Fonte + 1) % 3);
+        if (c.Sobre(f)) dica = "De onde vêm as imagens (clique para trocar)";
+        c.Texto(Fonte switch { 1 => "Só do Bing", 2 => "Só suas imagens", _ => "Todas as fontes" }, f, 11.5f, Dias == 0 ? c.T.Texto2 : c.T.Texto, P.Semi);
         c.Texto(dica ?? status ?? "Clique numa imagem para usar como papel de parede", new RectangleF(r.X, r.Bottom - 16, r.Width, 16), 11.5f, c.T.Texto2, h: Al.Ini);
     }
 

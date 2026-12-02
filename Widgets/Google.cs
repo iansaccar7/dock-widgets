@@ -75,7 +75,7 @@ abstract class GoogleW : DevW
     protected abstract string Escopo { get; }
     protected abstract string Api { get; }
     string Chave => "google.token." + Id;
-    bool Logado => Cofre.Ler(Chave) != "" && !GoogleLogin.Recusado(Chave);
+    protected bool Logado => Cofre.Ler(Chave) != "" && !GoogleLogin.Recusado(Chave);
     protected override bool Pronto => Conectado && Logado;
     protected override void Chaves(Dictionary<string, string> k) => k["rt"] = Cofre.Ler(Chave);
     protected Task<string> Acesso() => GoogleLogin.Acesso(K["id"], K["segredo"], K["rt"], Chave);
@@ -102,8 +102,9 @@ class GoogleGmail : GoogleW
 {
     public override string Id => "gmail";
     public override string Nome => "Gmail";
-    public override string Descricao => "Não lidos na caixa de entrada e quantos chegaram hoje.";
+    public override string Descricao => "Não lidos no tile; o card lista a caixa de entrada, os não lidos e os com estrela, e busca.";
     public override float Largura => 154;
+    public override SizeF PainelDados => Pronto ? new(360, 340) : base.PainelDados;
     protected override string Escopo => "https://www.googleapis.com/auth/gmail.readonly";
     protected override string Api => "Gmail API";
     protected override Color Cor => Color.FromArgb(24, 132, 255);
@@ -115,12 +116,87 @@ class GoogleGmail : GoogleW
     protected override int Minutos => 3;
     double hoje;
     protected override void Exemplo() { N = 12; hoje = 4; }
+    const string B = "https://gmail.googleapis.com/gmail/v1/users/me/";
     protected override async Task Buscar()
     {
-        const string b = "https://gmail.googleapis.com/gmail/v1/users/me/"; var a = "Bearer " + await Acesso();
-        N = (await DevHttp.Json(b + "labels/INBOX", a)).GetProperty("messagesUnread").GetDouble();
+        var a = "Bearer " + await Acesso();
+        N = (await DevHttp.Json(B + "labels/INBOX", a)).GetProperty("messagesUnread").GetDouble();
         var q = "in:inbox after:" + new DateTimeOffset(DateTime.Today).ToUnixTimeSeconds();              // segundos: meia-noite no fuso deste PC
-        var l = await DevHttp.Json(b + "messages?maxResults=500&q=" + Uri.EscapeDataString(q), a);
+        var l = await DevHttp.Json(B + "messages?maxResults=500&q=" + Uri.EscapeDataString(q), a);
         hoje = l.TryGetProperty("messages", out var m) ? m.GetArrayLength() : 0;
+        email ??= (await DevHttp.Json(B + "profile", a)).GetProperty("emailAddress").GetString();         // para abrir na conta certa
+    }
+
+    // ---- card: abas, busca e a lista (só busca a lista com o card aberto: ao abrir, ao trocar de aba/busca e a cada minuto) ----
+    record GmailMsg(string De, string Assunto, DateTime Quando, string Conversa, bool Lido, bool Estrela);
+    static readonly string[] abas = ["Entrada", "Não lidos", "Com estrela"], filtros = ["in:inbox", "in:inbox is:unread", "is:starred"];
+    GmailMsg[] lista; string pedido, busca = "", email, erroLista; int aba, ver; long lidoEm;
+    public override void Desconectou() { lista = null; pedido = email = null; base.Desconectou(); }
+
+    void Recarregar(string q)
+    {
+        if (q != pedido) lista = null;
+        int v = ++ver; pedido = q; lidoEm = Environment.TickCount64;
+        Task.Run(async () =>
+        {
+            try
+            {
+                var a = "Bearer " + await Acesso();
+                var l = await DevHttp.Json(B + "messages?maxResults=7&q=" + Uri.EscapeDataString(q), a);
+                GmailMsg[] ms = l.TryGetProperty("messages", out var m) ? await Task.WhenAll(m.EnumerateArray().Select(x => Msg(x.GetProperty("id").GetString(), a))) : [];
+                if (v == ver) { lista = ms; erroLista = null; }
+            }
+            catch (Exception e) { if (v == ver) erroLista = e is HttpRequestException { InnerException: null } ? e.Message : "Sem conexão com o Gmail"; }
+        });
+    }
+    static async Task<GmailMsg> Msg(string id, string a)                    // só remetente, assunto, data e marcadores
+    {
+        var j = await DevHttp.Json(B + "messages/" + id + "?format=metadata&metadataHeaders=From&metadataHeaders=Subject&fields=threadId,labelIds,internalDate,payload/headers", a);
+        var hs = j.GetProperty("payload").GetProperty("headers").EnumerateArray().ToArray();
+        string Cab(string n) => hs.Where(h => h.GetProperty("name").GetString().Equals(n, StringComparison.OrdinalIgnoreCase)).Select(h => h.GetProperty("value").GetString()).FirstOrDefault() ?? "";
+        var de = Cab("From"); int i = de.IndexOf('<'); de = i > 0 ? de[..i].Trim().Trim('"') : de.Trim('<', '>');   // "Nome" <a@b.com> → Nome
+        var lb = j.TryGetProperty("labelIds", out var x) ? x.EnumerateArray().Select(e => e.GetString()).ToArray() : [];
+        var t = j.GetProperty("internalDate"); long ms = t.ValueKind == JsonValueKind.String ? long.Parse(t.GetString()) : t.GetInt64();
+        return new(de, Cab("Subject"), DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime, j.GetProperty("threadId").GetString(), !lb.Contains("UNREAD"), lb.Contains("STARRED"));
+    }
+    static string Hora(DateTime d) => d.Date == DateTime.Today ? d.ToString("HH:mm") : d.Date == DateTime.Today.AddDays(-1) ? "ontem" : d.ToString("dd/MM");
+    string Link => "https://mail.google.com/mail/u/" + (email ?? "0") + "/";
+
+    public override void DesenharDados(Ctx c, RectangleF r)
+    {
+        if (!Pronto) { base.DesenharDados(c, r); return; }
+        float w = r.Width / 3; c.Ret(r with { Height = 28 }, Color.FromArgb(22, c.T.Texto), 8);
+        for (int i = 0; i < 3; i++)                                          // abas
+        {
+            var q = new RectangleF(r.X + i * w + 2, r.Y + 2, w - 4, 24);
+            if (i == aba) c.Ret(q, Color.FromArgb(48, c.T.Texto), 6); else if (c.Botao(q, null, 6)) aba = i;
+            c.Texto(abas[i] + (i == 1 && ok ? " · " + Num(N) : ""), q, 12, i == aba ? c.T.Texto : c.T.Texto2, P.Semi);
+        }
+        var sb = new RectangleF(r.X, r.Y + 36, r.Width, 30); var lx = new RectangleF(sb.Right - 28, sb.Y + 3, 24, 24);
+        bool limpar = busca != "" && c.Clicou(lx);
+        var t = c.Entrada(sb, Id + ".busca", "Buscar no Gmail e Enter", out bool enter, busca);
+        if (enter) busca = t.Trim();
+        if (limpar) busca = "";
+        if (busca != "") { if (c.Sobre(lx)) c.Dica = "Limpar a busca"; c.Icone("", lx, 10, c.T.Texto2); }
+
+        var f = filtros[aba] + (busca == "" ? "" : " " + busca);
+        if (K.ContainsKey("rt") && (f != pedido || Environment.TickCount64 - lidoEm > 60000)) Recarregar(f);
+        float y = r.Y + 74; var l = lista;
+        if (l == null || l.Length == 0)
+            c.Texto(erroLista ?? (l == null ? "Carregando…" : busca != "" ? "Nada encontrado" : "Nada por aqui"), new RectangleF(r.X, y, r.Width, 60), 12.5f, erroLista != null ? Ctx.Vermelho : c.T.Texto2);
+        foreach (var m in l ?? [])
+        {
+            if (c.Botao(new RectangleF(r.X - 6, y, r.Width + 12, 38), "Abrir no navegador", 8)) W.Abrir(Link + "#all/" + m.Conversa);
+            if (!m.Lido) c.Circulo(new RectangleF(r.X, y + 9, 6, 6), Ctx.Azul);
+            var h = Hora(m.Quando); float hw = c.Medir(h, 11).Width + 4;
+            c.Texto(m.De, new RectangleF(r.X + 12, y + 3, r.Width - 18 - hw, 17), 12.5f, null, m.Lido ? P.Normal : P.Semi, Al.Ini);
+            c.Texto(h, new RectangleF(r.Right - hw, y + 3, hw, 17), 11, c.T.Texto2, h: Al.Fim);
+            c.Texto(m.Assunto == "" ? "(sem assunto)" : m.Assunto, new RectangleF(r.X + 12, y + 20, r.Width - (m.Estrela ? 30 : 12), 16), 11.5f, c.T.Texto2, h: Al.Ini);
+            if (m.Estrela) c.Icone("", new RectangleF(r.Right - 14, y + 20, 14, 16), 10, Ctx.Amarelo);
+            y += 38;
+        }
+        var ab = new RectangleF(r.X - 4, r.Bottom + 4, erro != null ? r.Width - 106 : 100, 22);   // rodapé, ao lado do "Desconectar"
+        if (erro == null && c.Botao(ab, null, 6)) W.Abrir(Link);
+        c.Texto(erro ?? "Abrir o Gmail", ab with { X = ab.X + 4, Width = ab.Width - 4 }, 11.5f, erro != null ? Ctx.Vermelho : c.T.Destaque, P.Semi, Al.Ini);
     }
 }

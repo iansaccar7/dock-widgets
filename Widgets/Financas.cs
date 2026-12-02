@@ -108,7 +108,7 @@ abstract class FinW : ContaWidget
             if (Conectado) FinUtil.Dados[Servico] = d;
         });
     }
-    static string Motivo(Exception e) => e switch
+    public static string Motivo(Exception e) => e switch
     {
         FinErro => e.Message,
         HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } => "Chave recusada pelo serviço",
@@ -212,6 +212,85 @@ class FinPolar : FinW
     }
 }
 class FinPolarG : FinPolar { public override bool Grafico => true; }
+
+// ---- Visão geral do Polar: receita e pedidos (30 dias), assinaturas ativas e MRR (hoje), na mesma chamada /v1/metrics/ e com a mesma chave ----
+class FinPolarResumo : ContaWidget
+{
+    public override string Id => "polar_resumo";
+    public override string Nome => "Visão geral do Polar";
+    public override string Categoria => Cat.Financas;
+    public override string Descricao => "Receita e pedidos dos últimos 30 dias, assinaturas ativas e MRR do Polar.";
+    public override string Servico => "polar";
+    public override float Largura => 272;
+    public override SizeF PainelDados => new(340, 236);
+    static FinPolar Polar => (FinPolar)Achar("polar");                         // mesma marca, campos e explicação do widget Polar
+    public override (string k, string rotulo, bool segredo)[] Campos => Polar.Campos;
+    public override string ComoConectar => Polar.ComoConectar;
+    public override string Explicacao => Polar.Explicacao;
+    static readonly double[] Ex = [1407, 1281, 52, 34, 980];                    // receita, líquida, pedidos, assinaturas ativas, MRR (exemplo)
+    double[] v; float[] linha; string erro; DateTime quando, prox; int ocupado;
+    double[] V => Conectado ? v : Ex;
+
+    public override void Tick()
+    {
+        if (!Conectado || DateTime.Now < prox || Interlocked.Exchange(ref ocupado, 1) == 1) return;
+        prox = DateTime.Now.AddMinutes(15);
+        Task.Run(async () =>
+        {
+            try
+            {
+                var j = await FinUtil.Bearer($"https://api.polar.sh/v1/metrics/?start_date={FinUtil.Data(FinUtil.Ini)}&end_date={FinUtil.Data(DateTime.Today)}&interval=day" +
+                    "&metrics=revenue&metrics=net_revenue&metrics=orders&metrics=active_subscriptions&metrics=monthly_recurring_revenue", Campo("token"));
+                var ps = j.GetProperty("periods").EnumerateArray().ToArray();
+                if (ps.Length == 0) throw new FinErro("O Polar não mandou dados");
+                static double N(JsonElement p, string k) => p.TryGetProperty(k, out var x) ? FinUtil.Num(x) : 0;
+                double S(string k) => ps.Sum(p => N(p, k));
+                v = [S("revenue") / 100, S("net_revenue") / 100, S("orders"), N(ps[^1], "active_subscriptions"), N(ps[^1], "monthly_recurring_revenue") / 100];   // dinheiro vem em centavos
+                linha = ps.Select(p => (float)N(p, "revenue") / 100).ToArray(); erro = null; quando = DateTime.Now;
+            }
+            catch (Exception e) { erro = FinW.Motivo(e); prox = DateTime.Now.AddMinutes(2); }
+            ocupado = 0;
+        });
+    }
+    public override void Desconectou() { v = null; linha = null; erro = null; prox = default; }
+
+    static string Usd(double[] x, int i) => x == null ? "—" : FinUtil.Valor(x[i], "USD");
+    static string Qtd(double[] x, int i) => x == null ? "—" : Ctx.Compacto(x[i]);
+
+    public override void Desenhar(Ctx c, RectangleF r)
+    {
+        var x = V; Polar.Logo(c, new RectangleF(r.X + 8, r.Y + 13, 18, 18));
+        (string n, string rot)[] cs = [(Usd(x, 0), "receita"), (Qtd(x, 2), "pedidos"), (Qtd(x, 3), "assinaturas"), (Usd(x, 4), "MRR")];
+        float w = (r.Width - 34) / 4;
+        for (int i = 0; i < 4; i++)
+        {
+            var q = new RectangleF(r.X + 34 + i * w, r.Y, w - 4, r.Height);
+            c.Texto(cs[i].n, q with { Y = r.Y + 5, Height = 20 }, 14, null, P.Negrito, Al.Ini);
+            c.Texto(cs[i].rot, q with { Y = r.Y + 25, Height = 13 }, 10, c.T.Texto2, h: Al.Ini);
+        }
+        if (erro != null) c.Circulo(new RectangleF(r.Right - 9, r.Y + 4, 5, 5), Ctx.Vermelho);
+    }
+
+    public override void DesenharDados(Ctx c, RectangleF r)
+    {
+        var x = v;
+        Polar.Logo(c, new RectangleF(r.X, r.Y + 2, 22, 22));
+        c.Texto("Polar", new RectangleF(r.X + 30, r.Y, 150, 26), 15, null, P.Semi, Al.Ini);
+        c.Texto("últimos 30 dias", new RectangleF(r.Right - 150, r.Y, 150, 26), 11.5f, c.T.Texto2, h: Al.Fim);
+        (string n, string rot)[] cs = [(Usd(x, 0), "receita · líquida " + Usd(x, 1)), (Qtd(x, 2), "pedidos"), (Qtd(x, 3), "assinaturas ativas"), (Usd(x, 4), "receita recorrente (MRR)")];
+        float w = (r.Width - 6) / 2;
+        for (int i = 0; i < 4; i++)
+        {
+            var b = new RectangleF(r.X + i % 2 * (w + 6), r.Y + 34 + i / 2 * 56, w, 50); c.Card(b);
+            c.Texto(cs[i].n, new RectangleF(b.X + 10, b.Y + 5, b.Width - 20, 24), 18, null, P.Negrito, Al.Ini);
+            c.Texto(cs[i].rot, new RectangleF(b.X + 10, b.Y + 29, b.Width - 20, 15), 11, c.T.Texto2, h: Al.Ini);
+        }
+        var g = new RectangleF(r.X + 2, r.Y + 156, r.Width - 4, r.Height - 160);
+        if (linha != null) c.Grafico(g, linha, Ctx.Verde, min: 0);
+        else c.Texto(erro == null ? "Buscando…" : "Sem dados", g, 13, c.T.Texto2);
+        c.Texto(erro ?? (x != null ? "Receita por dia · atualizado às " + quando.ToString("HH:mm") : "Buscando…"), new RectangleF(r.X, r.Bottom + 6, r.Width - 110, 20), 11.5f, erro != null ? Ctx.Vermelho : c.T.Texto2, h: Al.Ini);
+    }
+}
 
 // ---- Stripe: GET /v1/balance_transactions (campo net = valor menos taxas; reembolsos entram negativos) ----
 class FinStripe : FinW
