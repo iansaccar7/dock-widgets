@@ -55,7 +55,8 @@ class Doca : Camada
             var f = Faixa();
             using var cheia = new Bitmap(f.Width, f.Height);
             using (var g = Graphics.FromImage(cheia)) g.CopyFromScreen(f.Location, Point.Empty, f.Size);
-            var p = new Bitmap(Math.Max(4, f.Width / 28), Math.Max(3, f.Height / 28));       // quanto menor, mais desfocado
+            int k = new[] { 14, 28, 48 }[Math.Clamp(Cfg.Ler("vidro.desfoque", 1), 0, 2)];   // quanto menor a foto, mais desfocado
+            var p = new Bitmap(Math.Max(4, f.Width / k), Math.Max(3, f.Height / k));
             using (var g = Graphics.FromImage(p)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear; g.DrawImage(cheia, 0, 0, p.Width, p.Height); }
             EsquecerVidro(); vidro = p; faixa = f;
         }
@@ -73,7 +74,8 @@ class Doca : Camada
                 c.G.DrawImage(vidro, Rectangle.Round(r), (t.X - faixa.X) * k, 0, t.Width * k, vidro.Height, GraphicsUnit.Pixel, espelhar);
                 c.G.Restore(st);
             }
-        c.Ret(r, c.T.Fundo, RAIO);
+        var veu = c.T.Vidro > 0 ? new[] { 0.55f, 1f, 1.5f }[Math.Clamp(Cfg.Ler("vidro.veu", 1), 0, 2)] : 1f;   // escuridão do vidro
+        c.Ret(r, Color.FromArgb((int)Math.Min(255, c.T.Fundo.A * veu), c.T.Fundo), RAIO);
         if (c.T.Vidro > 0)                                                            // brilho do vidro: claro em cima, some no meio
             using (var p = Ctx.Caminho(r, RAIO)) using (var b = new System.Drawing.Drawing2D.LinearGradientBrush(r, Color.FromArgb(22, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90f)) c.G.FillPath(b, p);
         c.Borda(RectangleF.Inflate(r, -0.5f, -0.5f), c.T.Borda, RAIO);

@@ -20,6 +20,7 @@ class Apps : Widget
     readonly Dictionary<string, string> alvos = new(StringComparer.OrdinalIgnoreCase);   // atalho → exe
     readonly Dictionary<string, Bitmap> icones = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<nint> arredondadas = new();
+    Dictionary<string, string> meus;                                             // ícones que você escolheu: app → arquivo de imagem
     float[] escala = [];                                                         // tamanho atual de cada ícone (anima suave)
     RectangleF area; int sobre = -1; long desde; string arrastado;
     static readonly Regex Contador = new(@"\((\d{1,4})\)");                     // "(3) WhatsApp", "Telegram (5)"
@@ -131,6 +132,7 @@ class Apps : Widget
             l.Add((g.Js.Count > 1 ? "Fechar todas as janelas" : "Fechar janela", "", () => g.Js.ForEach(j => W.PostMessage(j.h, 0x10, 0, 0))));
             l.Add(("Finalizar tarefa", "", () => Finalizar(g)));
         }
+        l.Add(meus.ContainsKey(g.Abrir) ? ("Ícone original", "", () => TrocarIcone(g, null)) : ("Trocar ícone…", "", () => TrocarIcone(g, "")));
         MenuDock.Mostrar(Cursor.Position, l.ToArray());
     }
 
@@ -178,12 +180,33 @@ class Apps : Widget
         return a;
     }
 
+    void TrocarIcone(Grupo g, string arq)                                        // "" = escolher arquivo; null = voltar ao original
+    {
+        if (arq == "")
+        {
+            using var d = new OpenFileDialog { Title = "Ícone para " + g.Nome, Filter = "Imagens e ícones|*.png;*.jpg;*.jpeg;*.ico;*.exe" };
+            if (d.ShowDialog() != DialogResult.OK) return;
+            arq = d.FileName;
+        }
+        if (arq == null) meus.Remove(g.Abrir); else meus[g.Abrir] = arq;
+        Por("icones", meus); icones.Clear();
+    }
+
     Bitmap Icone(Grupo g, float escala)
     {
-        var p = g.Chave.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(g.Chave) ? g.Chave : g.Abrir;
+        meus ??= Ler<Dictionary<string, string>>("icones", null) ?? new();
+        var p = meus.TryGetValue(g.Abrir, out var meu) && File.Exists(meu) ? meu
+              : g.Chave.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(g.Chave) ? g.Chave : g.Abrir;
         if (!icones.TryGetValue(p, out var b))
         {
-            try { if (p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) { using var ic = Icon.ExtractIcon(p, 0, (int)(MAX * escala)); b = ic?.ToBitmap(); } } catch { }   // no tamanho máximo: nítido quando aumenta
+            int t = (int)(MAX * escala);                                                              // no tamanho máximo: nítido quando aumenta
+            try
+            {
+                if (p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) { using var ic = Icon.ExtractIcon(p, 0, t); b = ic?.ToBitmap(); }
+                else if (p.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)) { using var ic = new Icon(p, t, t); b = ic.ToBitmap(); }
+                else if (p == meu) { using var img = Image.FromFile(p); b = new Bitmap(img, t, t); }   // png/jpg escolhido por você
+            }
+            catch { }
             b ??= W.IconeDe(p) ?? SystemIcons.Application.ToBitmap();                                   // pastas, arquivos e atalhos
             icones[p] = b;
         }

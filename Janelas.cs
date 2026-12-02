@@ -152,7 +152,7 @@ class Ajustes : Janela
     public static void Atualizar() { try { var j = inst; if (j != null && !j.IsDisposed && j.IsHandleCreated) j.BeginInvoke(j.Render); } catch { } }
     public static volatile string NomeColegas = Cfg.Ler("colegas.nome", Colegas.Limpo(Environment.UserName));
     const string RUN = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    protected override SizeF Tamanho() => new(560, 690);
+    protected override SizeF Tamanho() => new(560, 786);
 
     protected override void Desenhar(RectangleF r)
     {
@@ -172,6 +172,8 @@ class Ajustes : Janela
         }
         y += 100;
         Segmentado("Tamanho do dock", ["P", "M", "G"], Cfg.D.Tamanho, i => { Cfg.D.Tamanho = i; Doca.Atual.Atualizar(); }, ref y);
+        Segmentado("Desfoque do vidro", ["Fraco", "Médio", "Forte"], Cfg.Ler("vidro.desfoque", 1), i => { Cfg.Por("vidro.desfoque", i); Doca.Atual.Atualizar(); }, ref y);
+        Segmentado("Escuridão do vidro", ["Claro", "Médio", "Escuro"], Cfg.Ler("vidro.veu", 1), i => { Cfg.Por("vidro.veu", i); Doca.Atual.Atualizar(); }, ref y);
         Segmentado("Relógio", ["24 horas", "12 horas"], Cfg.D.H12 ? 1 : 0, i => Cfg.D.H12 = i == 1, ref y);
         Segmentado("Posição", ["Embaixo", "No topo"], Cfg.D.Topo ? 1 : 0, i => { Cfg.D.Topo = i == 1; Doca.Atual.Atualizar(); }, ref y);
         bool auto = Registry.CurrentUser.OpenSubKey(RUN)?.GetValue("Dock") != null;
