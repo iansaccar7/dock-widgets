@@ -27,20 +27,24 @@ class Doca : Camada
     }
 
     // aplica tema/tamanho/posição depois de mudar as configurações
-    public void Atualizar() { AplicarVidro(); Reservar(); vidroDe = default; Render(); }
+    public void Atualizar() { AplicarVidro(); Reservar(); EsquecerVidro(); Render(); }
 
-    // Vidro próprio, como o dock do Mac: uma foto do que está atrás do dock (papel de parede, mesmo animado), reduzida = desfocada.
-    // Não usa o desfoque do Windows, que neste PC pinta preto atrás da janela. A foto é refeita a cada minuto, não a cada quadro.
+    // Vidro próprio, como o dock do Mac: uma foto da faixa da tela atrás do dock (papel de parede, mesmo animado), reduzida = desfocada.
+    // Não usa o desfoque do Windows, que neste PC pinta preto atrás da janela. A foto pega a largura toda da tela, então abrir e fechar
+    // apps não pede outra; só refaz quando o papel de parede, a altura/posição do dock ou o tema mudam — assim quase não pisca em gravações.
     [System.Runtime.InteropServices.DllImport("user32")] static extern bool SetWindowDisplayAffinity(nint h, uint a);
-    Bitmap vidro; Rectangle vidroDe; int vidroIdade;
-    readonly System.Windows.Forms.Timer foto = new() { Interval = 80 };
+    Bitmap vidro; Rectangle faixa; bool telaCheia;
+    readonly System.Windows.Forms.Timer foto = new() { Interval = 40 };
     readonly System.Drawing.Imaging.ImageAttributes espelhar = Espelhar();
     static System.Drawing.Imaging.ImageAttributes Espelhar() { var a = new System.Drawing.Imaging.ImageAttributes(); a.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY); return a; }
     Rectangle TelaDoDock() { var t = Tamanho(); var px = new Size((int)Math.Ceiling(t.Width * E), (int)Math.Ceiling(t.Height * E)); return new(Posicao(px), px); }
+    Rectangle Faixa() { var t = TelaDoDock(); var s = Screen.PrimaryScreen.Bounds; return new(s.Left, t.Y, s.Width, t.Height); }
+    void EsquecerVidro() { vidro?.Dispose(); vidro = null; }
+    protected override bool Pausado => telaCheia;                                     // jogo/vídeo em tela cheia: não desenha nada
 
     void PedirFoto()                                                                  // some só das capturas de tela por um instante e fotografa
     {
-        if (!IsHandleCreated || !Visible || foto.Enabled || c.T.Vidro == 0) return;
+        if (!IsHandleCreated || telaCheia || foto.Enabled || c.T.Vidro == 0) return;
         SetWindowDisplayAffinity(Handle, 0x11); foto.Start();
     }
     void Fotografar()
@@ -48,12 +52,12 @@ class Doca : Camada
         foto.Stop();
         try
         {
-            var tela = TelaDoDock();
-            using var cheia = new Bitmap(tela.Width, tela.Height);
-            using (var g = Graphics.FromImage(cheia)) g.CopyFromScreen(tela.Location, Point.Empty, tela.Size);
-            var p = new Bitmap(Math.Max(4, tela.Width / 28), Math.Max(3, tela.Height / 28));    // quanto menor, mais desfocado
+            var f = Faixa();
+            using var cheia = new Bitmap(f.Width, f.Height);
+            using (var g = Graphics.FromImage(cheia)) g.CopyFromScreen(f.Location, Point.Empty, f.Size);
+            var p = new Bitmap(Math.Max(4, f.Width / 28), Math.Max(3, f.Height / 28));       // quanto menor, mais desfocado
             using (var g = Graphics.FromImage(p)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear; g.DrawImage(cheia, 0, 0, p.Width, p.Height); }
-            vidro?.Dispose(); vidro = p; vidroDe = tela; vidroIdade = 0;
+            EsquecerVidro(); vidro = p; faixa = f;
         }
         catch { }
         SetWindowDisplayAffinity(Handle, 0); Render();
@@ -64,8 +68,9 @@ class Doca : Camada
         if (c.T.Vidro > 0 && vidro != null)                                           // vidro: o que está atrás, desfocado, por baixo do véu
             using (var p = Ctx.Caminho(r, RAIO))
             {
+                var t = TelaDoDock(); float k = (float)vidro.Width / faixa.Width;      // só o pedaço da faixa que fica atrás do dock
                 var st = c.G.Save(); c.G.SetClip(p);
-                c.G.DrawImage(vidro, Rectangle.Round(r), 0, 0, vidro.Width, vidro.Height, GraphicsUnit.Pixel, espelhar);
+                c.G.DrawImage(vidro, Rectangle.Round(r), (t.X - faixa.X) * k, 0, t.Width * k, vidro.Height, GraphicsUnit.Pixel, espelhar);
                 c.G.Restore(st);
             }
         c.Ret(r, c.T.Fundo, RAIO);
@@ -216,7 +221,12 @@ class Doca : Camada
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == WM_APPBAR && m.WParam == 1 || m.Msg == 0x7E) Reservar();   // ABN_POSCHANGED / mudança de resolução
-        if (m.Msg == WM_APPBAR && m.WParam == 2) W.ShowWindow(Handle, m.LParam != 0 ? 0 : 4); // tela cheia: some e volta
+        if (m.Msg == WM_APPBAR && m.WParam == 2)                                      // tela cheia: some, para de desenhar e devolve memória
+        {
+            telaCheia = m.LParam != 0; W.ShowWindow(Handle, telaCheia ? 0 : 4);
+            if (telaCheia) { GC.Collect(); W.SetProcessWorkingSetSize(-1, -1, -1); } else Render();
+        }
+        if (m.Msg == 0x1A && m.WParam == 0x14 || m.Msg == 0x7E) EsquecerVidro();       // papel de parede ou resolução mudou: nova foto
         if (m.Msg == W.TaskbarCreated && me != 0 && !restaurado) OcultarBarra();  // Explorer reiniciou
         if (m.Msg == SHELLHOOK)                                                       // app piscando na barra: pede atenção; ativado: para
         {
@@ -233,7 +243,7 @@ class Doca : Camada
         if (W.IsWindowVisible(tray)) W.ShowWindow(tray, 0);                     // o Explorer às vezes mostra de novo
         Bandeja.Manter();
         foreach (var w in Ativos()) try { w.Tick(); } catch { }
-        if (vidro == null || vidroDe != TelaDoDock() || ++vidroIdade >= 60) PedirFoto();   // vidro: nova foto ao mudar de tamanho ou a cada minuto
+        if (vidro == null || faixa != Faixa()) PedirFoto();                           // vidro: nova foto só quando a faixa muda
         Render(); Cfg.Gravar();
         // a cada minuto parado (mouse fora e nada aberto), devolve ao Windows a memória que não está em uso
         if (++segundos % 60 == 0 && c.Mouse.X < -1000 && Application.OpenForms.Count == 1)

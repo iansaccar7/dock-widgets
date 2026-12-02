@@ -277,9 +277,10 @@ abstract class Camada : Form
     public void Pedir() { if (!anim.Enabled) anim.Start(); }
     public void Fechar() => BeginInvoke(Close);            // seguro de chamar durante o desenho
 
+    protected virtual bool Pausado => false;               // true: não desenha (ex.: dock escondido por um jogo em tela cheia)
     public void Render()
     {
-        if (IsDisposed || !IsHandleCreated) return;
+        if (IsDisposed || !IsHandleCreated || Pausado) return;
         var t = Tamanho(); float e = E;
         var px = new Size(Math.Max(1, (int)Math.Ceiling(t.Width * e)), Math.Max(1, (int)Math.Ceiling(t.Height * e)));
         var pos = Posicao(px);
