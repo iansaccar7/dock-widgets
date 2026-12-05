@@ -51,7 +51,7 @@ static class Pareamento
             try
             {
                 using var espera = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                linha = await LerLinha(r, MaxLinha, espera.Token);
+                linha = await LerLinha(r, 256 * 1024, espera.Token);   // a nota vem inteira nesta linha
                 t = JsonDocument.Parse(linha).RootElement.GetProperty("t").GetString();
             }
             catch { return; }

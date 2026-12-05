@@ -52,8 +52,12 @@ class NotasJanela : Janela
         {
             var quem = NotasColegas.Nome(p.De);
             c.Texto(p.Titulo == "" ? $"{quem} quer te enviar uma nota" : $"{quem} quer te enviar: {p.Titulo}", new RectangleF(24, y, r.Width - 240, 34), 13, h: Al.Ini);
-            if (BotaoTexto(new RectangleF(r.Width - 208, y + 2, 88, 30), "Recusar", false)) NotasColegas.Responder(p, false);
-            if (BotaoTexto(new RectangleF(r.Width - 112, y + 2, 88, 30), "Aceitar", true)) NotasColegas.Responder(p, true);
+            if (p.Aceito) c.Texto("Esperando a nota", new RectangleF(r.Width - 208, y, 184, 34), 12.5f, c.T.Texto2, h: Al.Fim);
+            else
+            {
+                if (BotaoTexto(new RectangleF(r.Width - 208, y + 2, 88, 30), "Recusar", false)) NotasColegas.Responder(p, false);
+                if (BotaoTexto(new RectangleF(r.Width - 112, y + 2, 88, 30), "Aceitar", true)) NotasColegas.Responder(p, true);
+            }
             y += 46;
         }
         if (enviar == null) return;
@@ -65,8 +69,8 @@ class NotasJanela : Janela
         {
             bool naRede = Colegas.Online.Any(k => k.Id == par.Id);
             c.Texto(NotasColegas.Nome(par.Id), new RectangleF(24, y, r.Width - 250, 28), 13, h: Al.Ini);
-            c.Texto(naRede ? "Na rede" : "Fora da rede", new RectangleF(r.Width - 234, y, 110, 28), 12, c.T.Texto2, h: Al.Fim);
-            if (naRede && BotaoTexto(new RectangleF(r.Width - 112, y, 88, 28), "Enviar", true))
+            c.Texto(naRede ? "Na rede" : NotasColegas.UsarNtfy ? "Pela internet" : "Fora da rede", new RectangleF(r.Width - 234, y, 110, 28), 12, c.T.Texto2, h: Al.Fim);
+            if ((naRede || NotasColegas.UsarNtfy) && BotaoTexto(new RectangleF(r.Width - 112, y, 88, 28), "Enviar", true))
             { NotasColegas.Enviar(enviar, titulo, par); enviar = null; titulo = ""; Foco = null; }
             y += 34;
         }
