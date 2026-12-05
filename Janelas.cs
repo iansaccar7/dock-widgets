@@ -155,7 +155,7 @@ class Ajustes : Janela
     public static void Atualizar() { try { var j = inst; if (j != null && !j.IsDisposed && j.IsHandleCreated) j.BeginInvoke(j.Render); } catch { } }
     public static volatile string NomeColegas = Cfg.Ler("colegas.nome", Colegas.Limpo(Environment.UserName));
     const string RUN = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    protected override SizeF Tamanho() => new(560, 690);
+    protected override SizeF Tamanho() => new(560, 736);
 
     protected override void Desenhar(RectangleF r)
     {
@@ -187,6 +187,11 @@ class Ajustes : Janela
             if (auto) k.DeleteValue("Dock", false); else k.SetValue("Dock", $"\"{Application.ExecutablePath}\"");
         }
         y += 50;
+        Rotulo($"Versão {Atualizacao.Texto(Atualizacao.Atual)}", y + 6);
+        c.Texto(Atualizacao.Estado, new RectangleF(170, y, r.Width - 290, 28), 12, c.T.Texto2, h: Al.Fim);
+        if (!Atualizacao.Trabalhando && BotaoTexto(new RectangleF(r.Width - 112, y, 88, 28), Atualizacao.Nova != null ? "Atualizar" : "Procurar", Atualizacao.Nova != null))
+            _ = Atualizacao.Nova != null ? Atualizacao.Atualizar() : Atualizacao.Procurar(true);
+        y += 46;
         Rotulo("Notas com colegas", y); y += 28;
         c.Texto("Seu nome", new RectangleF(24, y, 120, 36), 13, h: Al.Ini);
         var nome = c.Entrada(new RectangleF(150, y, r.Width - 174, 36), "nome", "Seu nome", out bool ok, NomeColegas);

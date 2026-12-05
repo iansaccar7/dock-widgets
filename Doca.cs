@@ -16,7 +16,9 @@ class Doca : Camada
 
     protected override bool SemFoco => true;
     static IEnumerable<Widget> Ativos() => Cfg.D.Widgets.Select(Widget.Achar).Where(w => w != null);
-    protected override SizeF Tamanho() => new(Math.Max(60, PAD * 2 + Ativos().Sum(w => w.Largura + GAP) - GAP), ALT);
+    const float BOTAO_ATUALIZAR = 40;
+    static bool MostrarAtualizar => Atualizacao.Nova != null;
+    protected override SizeF Tamanho() => new(Math.Max(60, PAD * 2 + Ativos().Sum(w => w.Largura + GAP) - GAP + (MostrarAtualizar ? BOTAO_ATUALIZAR + GAP : 0)), ALT);
     protected override Point Posicao(Size px)
     {
         var s = Screen.PrimaryScreen.Bounds; int m = (int)(MARGEM * E);
@@ -41,13 +43,26 @@ class Doca : Camada
             if (Seletor.Aberto) { var b = Selo(q); c.Circulo(b, Ctx.Vermelho); c.Texto("−", b, 14, Color.White, P.Negrito); }
         }
         if (remover != null) { Cfg.D.Widgets.Remove(remover); Cfg.Salvar(); Pedir(); }
+        if (MostrarAtualizar)                                                    // versão nova: botão no fim do dock, atualiza no clique
+        {
+            var q = new RectangleF(x, PAD, BOTAO_ATUALIZAR, ALT - 2 * PAD);
+            c.Ret(q, c.Sobre(q) ? Color.FromArgb(230, c.T.Destaque) : c.T.Destaque, 12);
+            c.Texto(Atualizacao.Trabalhando ? "…" : "↑", q, 18, Color.White, P.Semi);
+            if (c.Sobre(q)) c.Dica = Atualizacao.Trabalhando ? Atualizacao.Estado : $"Versão nova do Dock ({Atualizacao.Nova?.Numero}): clique para atualizar.";
+            if (c.Clicou(q) && !Atualizacao.Trabalhando) _ = Atualizacao.Atualizar();
+        }
     }
     static RectangleF Selo(RectangleF q) => new(q.Right - 12, q.Y - 5, 16, 16);
 
     protected override void NaoConsumido(PointF p, MouseButtons b)
     {
         int i = layout.FindIndex(l => l.q.Contains(p));
-        if (b == MouseButtons.Right) { MenuDock.Mostrar(Cursor.Position, ("Widgets…", "", Seletor.Mostrar), ("Configurações…", "", Ajustes.Mostrar), ("Sair", "", Close)); return; }
+        if (b == MouseButtons.Right)
+        {
+            (string, string, Action)[] itens = [("Widgets…", "", Seletor.Mostrar), ("Configurações…", "", Ajustes.Mostrar), ("Sair", "", Close)];
+            if (Atualizacao.Nova is { } v && !Atualizacao.Trabalhando) itens = [($"Atualizar para a {v.Numero}", "", () => _ = Atualizacao.Atualizar()), .. itens];
+            MenuDock.Mostrar(Cursor.Position, itens); return;
+        }
         if (b != MouseButtons.Left || i < 0) return;
         var (w, q) = layout[i];
         if (w.Painel != SizeF.Empty) AbrirPainel(w, q); else try { w.Acao(); } catch { }
