@@ -4,9 +4,9 @@ Dock inteligente para o Windows 11 com widgets ao vivo. Substitui a barra de tar
 
 ## Download
 
-Baixe o `.zip` da versão mais recente em [Releases](../../releases/latest).
+Baixe a versão mais recente em [Releases](../../releases): `Dock-win-x64.zip` para Windows e `Ilha-mac.zip` para Mac (macOS 14.2 ou mais novo).
 
-## Como usar
+## Como usar o Dock
 
 1. Extraia o `.zip` em uma pasta.
 2. Abra o `Dock.exe`.
